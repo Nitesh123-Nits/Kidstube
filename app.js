@@ -148,8 +148,7 @@
   function renderHome() {
     $('#catGrid').innerHTML = CATEGORIES.map((c) => {
       const n = catVideos(c.id).filter(visible).length;
-      if (!n && !F.hasKey()) return '';
-      const label = F.hasKey() ? '∞' : n;
+      const label = '∞';
       return `<a class="cat" href="#cat/${c.id}" style="background:${c.color}"><span class="e">${c.emoji}</span><span>${esc(c.en)}<small>${esc(c.hi)} · ${label}</small></span></a>`;
     }).join('');
     $('#shelves').innerHTML = CATEGORIES.map((c) => `<section class="shelf" data-shelf="${c.id}"></section>`).join('');
@@ -165,18 +164,17 @@
     if (!list.length) { el.innerHTML = ''; return; }
     el.innerHTML = `<div class="shelf-head"><h2><i style="background:${c.color}"></i>${esc(c.en)}</h2><a href="#cat/${cid}">See all ›</a></div>
       <div class="row">${list.slice(0, SHELF_N).map((v) => card(v, 'cat:' + cid)).join('')}
-      <a class="card more-card" href="#cat/${cid}" style="--c:${c.color}"><span>${c.emoji}</span>See all<br>${F.hasKey() ? 'unlimited' : list.length} videos ›</a></div>`;
+      <a class="card more-card" href="#cat/${cid}" style="--c:${c.color}"><span>${c.emoji}</span>See all<br>more videos ›</a></div>`;
   }
   let warming = false;
   async function warmHome() {
-    if (warming || !F.hasKey()) return;
+    if (warming) return;
     warming = true;
     try {
       for (const c of CATEGORIES) {
         if (F.cached('cat:' + c.id).length >= 8) continue;
         const got = register(await F.more('cat:' + c.id, F.sourcesFor(c.id), 'main', { want: 12, skip: skipSet(), cat: c.id }));
         if (got.length && currentView === 'home') renderShelf(c.id);
-        if (F.quotaOut()) break;
       }
     } finally { warming = false; }
   }
@@ -191,7 +189,7 @@
     catShown = new Set(list.map((v) => v.id));
     $('#catList').innerHTML = list.map((v) => card(v, 'cat:' + cid)).join('');
     const sen = $('#catSentinel');
-    if (!F.hasKey() || F.exhausted('cat:' + cid, F.sourcesFor(cid).length)) {
+    if (F.exhausted('cat:' + cid, F.sourcesFor(cid).length)) {
       setSentinel(sen, list.length ? 'end' : 'none');
       if (!list.length) $('#catList').innerHTML = `<div class="empty"><b>🙈</b>Nothing here for this filter.</div>`;
       loaders.delete(sen); return;
@@ -203,7 +201,6 @@
   async function loadMoreCat(cid) {
     if (catLoading || currentView !== 'cat' || currentArg !== cid) return;
     const sen = $('#catSentinel');
-    if (F.quotaOut()) { setSentinel(sen, 'end'); return; }
     catLoading = true; setSentinel(sen, 'loading');
     try {
       let added = 0, rounds = 0;
@@ -221,7 +218,7 @@
         added += fresh.length;
         if (!got.length) break;
       }
-      const done = F.exhausted('cat:' + cid, F.sourcesFor(cid).length) || F.quotaOut();
+      const done = F.exhausted('cat:' + cid, F.sourcesFor(cid).length);
       setSentinel(sen, done ? 'end' : 'more');
       if (!done) { io.unobserve(sen); io.observe(sen); } // re-trigger if still visible
     } catch { setSentinel(sen, 'more'); }
@@ -329,7 +326,7 @@
   }
   // Keep the queue growing when watching near the end of an infinite section
   async function topUpQueue() {
-    if (!cur.ctx || !cur.ctx.startsWith('cat:') || !F.hasKey()) return;
+    if (!cur.ctx || !cur.ctx.startsWith('cat:')) return;
     const q = queue(), i = q.findIndex((v) => v.id === cur.id);
     if (q.length - i > 5) return;
     const cid = cur.ctx.slice(4);
@@ -388,6 +385,13 @@
     const s = e.data;
     if (s === YT.PlayerState.PLAYING) {
       if (overLimit()) { lockNow(); return; }
+      // Double-check the real title while playing (catches feed items that came without one)
+      try {
+        const real = (main.getVideoData() || {}).title || '';
+        const it = findItem(cur.id);
+        if (real && F._internals.BLOCK.test(real)) { state.hidden.add(cur.id); save.hidden(); skipBroken(cur.id); return; }
+        if (real && it && it.t.startsWith('▶')) { it.t = real.length > 70 ? real.slice(0, 67) + '…' : real; $('#plTitle').textContent = it.t; }
+      } catch {}
       anyPlaying = true;
       P.poster.classList.add('hidden'); P.end.classList.add('hidden'); P.play.textContent = '⏸';
       startProgress();
@@ -504,7 +508,7 @@
     return true;
   }
   async function moreReels() {
-    if (reelLoading || !F.hasKey() || F.quotaOut()) return;
+    if (reelLoading) return;
     reelLoading = true;
     try {
       const got = register(await F.more('reels', F.reelSources(), 'reel', { want: 12, skip: skipSet() }));
@@ -697,10 +701,10 @@
 
       <div class="box">
         <h3>♾️ Unlimited videos</h3>
-        <p>Status: <b style="color:${keyOn ? 'var(--ok)' : '#B23A48'}">${keyOn ? (F.quotaOut() ? 'ON — daily limit reached, back tomorrow' : 'ON') : 'OFF — showing the built-in list only'}</b>
+        <p>Status: <b style="color:var(--ok)">${keyOn ? (F.quotaOut() ? 'Key ON — daily limit reached, using free mode until tomorrow' : 'Key ON — fastest, extra “Made for Kids” check') : 'Free mode — unlimited videos from trusted channels'}</b>
           ${keyOn ? ` · ${F.units().toLocaleString()} / 10,000 units used today` : ''}</p>
-        <p>With a free YouTube API key, every section keeps loading new videos as your child scrolls, and Reels never end.
-          Only videos from trusted kids’ channels and hand-picked playlists that YouTube marks <b>Made for Kids</b> are shown.</p>
+        <p>Every section and Reels keep loading new videos as your child scrolls — no setup needed. Videos come only from trusted kids’ channels and hand-picked playlists, and every title is checked against a blocklist.
+          <b>Optional:</b> add a free YouTube API key for faster loading plus YouTube’s own <b>Made for Kids</b> check on every video.</p>
         <label class="field">YouTube Data API key ${fromConfig ? '(set in config.js)' : ''}
           <input id="kKey" placeholder="AIza…" value="${esc(store.get('apikey', ''))}" autocomplete="off" spellcheck="false"></label>
         <div class="row-btns">

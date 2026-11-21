@@ -18,15 +18,15 @@
   // l: 'en' | 'hi' | 'auto' (decide per video from its title)
   const CHANNELS = {
     chuchu:       { id: 'UCBnZ16ahKA2DZ_T5W0FPUXg', name: 'ChuChu TV', l: 'en' },
-    chuchuhi:     { handle: '@ChuChuTVHindi', name: 'ChuChu TV Hindi', l: 'hi' },
+    chuchuhi:     { id: 'UCbH4Ii9Htdqc-QgxoV3M0Qw', handle: '@ChuChuTVHindi', name: 'ChuChu TV Hindi', l: 'hi' },
     sss:          { handle: '@SuperSimpleSongs', name: 'Super Simple Songs', l: 'en' },
-    cocomelon:    { handle: '@CoComelon', name: 'CoComelon', l: 'en' },
+    cocomelon:    { id: 'UCbCmjCuTUZos6Inko4u57UQ', handle: '@CoComelon', name: 'CoComelon', l: 'en' },
     pinkfong:     { id: 'UCcdwLMPsaU2ezNSJU1nFoBQ', name: 'Pinkfong', l: 'en' },
     pinkfonghi:   { id: 'UCHTSccRwHWRy9B-UN8YszVw', name: 'Pinkfong Hindi', l: 'hi' },
     jack:         { id: 'UCVcQH8A634mauPrGbWs7QlQ', name: 'Jack Hartmann', l: 'en' },
-    klt:          { handle: '@klt', name: 'Kids Learning Tube', l: 'en' },
+    klt:          { id: 'UC7EFWpvc1wYuUwrtZ_BLi9A', handle: '@klt', name: 'Kids Learning Tube', l: 'en' },
     peekaboo:     { id: 'UCxlJ45KjG4XVcQ_hd8j227A', name: 'Peekaboo Kidz (Dr. Binocs)', l: 'en' },
-    alphablocks:  { handle: '@officialalphablocks', name: 'Alphablocks', l: 'en' },
+    alphablocks:  { id: 'UC_qs3c0ehDvZkbiEbOj6Drg', handle: '@officialalphablocks', name: 'Alphablocks', l: 'en' },
     numberblocks: { id: 'UCPlwvN0w4qFSP1FllALB92w', name: 'Numberblocks', l: 'en' },
     scratch:      { id: 'UC8NFs-VWUsyuq4zaYVVMgCQ', name: 'Scratch Garden', l: 'en' },
     rocknlearn:   { id: 'UCExx109KH5msQR0n52ZzyAw', name: "Rock 'N Learn", l: 'en' },
@@ -54,7 +54,7 @@
     abc: [
       { ch: 'alphablocks' }, { ch: 'chuchu', match: RX.abc }, { ch: 'jack', match: RX.abc },
       { ch: 'rocknlearn', match: RX.abc }, { ch: 'scratch', match: RX.abc },
-      { pl: 'PLOBrP3u5XhVeAl-bbEbA0hlwslpzIDbEZ' }, { pl: 'PL_ym6QHjS1sznCEmTtHOXNi9s9naNWXX5' },
+      { pl: 'PLOBrP3u5XhVeAl-bbEbA0hlwslpzIDbEZ' }, { pl: 'PL_ym6QHjS1sznCEmTtHOXNi9s9naNWXX5' }, { pl: 'PL1wrsEJEvZjY6i8ORkD2HNUHTu1eNhYxH' },
     ],
     varna: [
       { ch: 'chuchuhi', match: RX.varna }, { ch: 'infobells', match: RX.varna }, { ch: 'jugnu', match: RX.varna },
@@ -67,7 +67,7 @@
     ],
     balgeet: [
       { ch: 'infobells', match: RX.hiRhyme, exclude: RX.story }, { ch: 'jugnu', lang: 'hi' }, { ch: 'chuchuhi', exclude: RX.varna },
-      { ch: 'pinkfonghi' }, { pl: 'PLixG27jLUjdDL8E4iGMkBxzGoLgdTnXYS' }, { pl: 'PLixG27jLUjdAcAytYTq6T0DD6vrpRCHq-' },
+      { ch: 'pinkfonghi' }, { pl: 'PLixG27jLUjdDL8E4iGMkBxzGoLgdTnXYS' }, { pl: 'PLixG27jLUjdAcAytYTq6T0DD6vrpRCHq-' }, { pl: 'PLyzQFod6srOsws5kff55izBuxcS70cSoy' },
       { pl: 'PLXi8h0h9MyVp2_MrKzq0NdS8mjS5Uy2Lr' }, { pl: 'PLV5iLLq16YdqZWoC3xOIsDPJHUJCKv5_N' },
     ],
     numbers: [
@@ -258,10 +258,11 @@
 
   // ── feed engine (round-robin over sources, paged, cached) ──
   const busy = {};
+  const mode = () => (hasKey() && !quotaOut() ? 'api' : 'free');
   function stateFor(feedKey, n) {
     const st = LS.get('feed.' + feedKey, null);
-    if (st && st.n === n && Date.now() - st.ts < TTL) return st;
-    return { ts: Date.now(), n, items: [], src: Array.from({ length: n }, () => ({ token: '', done: false })), rr: 0 };
+    if (st && st.n === n && st.mode === mode() && Date.now() - st.ts < TTL) return st;
+    return { ts: Date.now(), n, mode: mode(), items: [], src: Array.from({ length: n }, () => ({ token: '', done: false, ids: null, pos: 0 })), rr: 0 };
   }
   function cached(feedKey) {
     const st = LS.get('feed.' + feedKey, null);
@@ -269,7 +270,7 @@
   }
   function exhausted(feedKey, n) {
     const st = LS.get('feed.' + feedKey, null);
-    return !!st && st.n === n && st.src.every((s) => s.done);
+    return !!st && st.n === n && st.mode === mode() && st.src.every((s) => s.done);
   }
   /**
    * Load more items for a feed.
@@ -279,8 +280,11 @@
    * @param opts     { want, skip:Set<id>, cat }
    */
   function more(feedKey, sources, kind, opts = {}) {
-    if (!hasKey() || quotaOut()) return Promise.resolve([]);
     if (busy[feedKey]) return busy[feedKey];
+    if (mode() === 'free') {
+      busy[feedKey] = moreFree(feedKey, sources, kind, opts);
+      return busy[feedKey].finally(() => { busy[feedKey] = null; });
+    }
     const want = opts.want || 16, skip = opts.skip || new Set();
     busy[feedKey] = (async () => {
       const st = stateFor(feedKey, sources.length);
@@ -318,6 +322,127 @@
     return busy[feedKey].finally(() => { busy[feedKey] = null; });
   }
 
+
+  // ── key-free engine ────────────────────────────────────────
+  // Reads whole playlists (a channel's uploads/Shorts shelf or a topic playlist, up to 200
+  // videos each) through a hidden, muted YouTube player (cuePlaylist + getPlaylist).
+  // Titles come from noembed.com (a public oEmbed service) so the blocklist and topic
+  // filters still apply. If a title can't be fetched, mixed-topic sources are skipped.
+  const waitYT = () => new Promise((res) => {
+    if (window.YT && window.YT.Player) return res();
+    const t = setInterval(() => { if (window.YT && window.YT.Player) { clearInterval(t); res(); } }, 200);
+  });
+  let loaderP = null, loaderQueue = Promise.resolve();
+  function loader() {
+    if (loaderP) return loaderP;
+    loaderP = waitYT().then(() => new Promise((res) => {
+      const box = document.createElement('div');
+      box.setAttribute('aria-hidden', 'true');
+      box.style.cssText = 'position:fixed;left:-10000px;top:0;width:320px;height:180px;opacity:0;pointer-events:none;';
+      const d = document.createElement('div'); d.id = 'ytListLoader'; box.appendChild(d); document.body.appendChild(box);
+      const pl = new YT.Player('ytListLoader', {
+        host: 'https://www.youtube-nocookie.com',
+        playerVars: { autoplay: 0, controls: 0, mute: 1, playsinline: 1, origin: location.origin },
+        events: { onReady: () => res(pl) },
+      });
+    }));
+    return loaderP;
+  }
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  async function readPlaylist(listId) {
+    const c = LS.get('pl.' + listId, null);
+    if (c && Date.now() - c.ts < 24 * 3600e3) return c.ids;
+    // one playlist at a time through the single hidden player
+    const job = loaderQueue.then(async () => {
+      const p = await loader();
+      let before = '';
+      try { before = JSON.stringify(p.getPlaylist() || []); } catch {}
+      try { p.cuePlaylist({ listType: 'playlist', list: listId, index: 0 }); } catch { return []; }
+      for (let t = 0; t < 32; t++) { // up to ~8 s
+        await sleep(250);
+        let ids = null;
+        try { ids = p.getPlaylist(); } catch {}
+        if (ids && ids.length && JSON.stringify(ids) !== before) return ids.filter((x) => /^[A-Za-z0-9_-]{11}$/.test(x));
+      }
+      return [];
+    });
+    loaderQueue = job.catch(() => []);
+    const ids = await job;
+    LS.set('pl.' + listId, { ts: Date.now(), ids });
+    return ids;
+  }
+  const titleCache = LS.get('titles', {});
+  let titleDirty = 0;
+  async function titleOf(id) {
+    if (titleCache[id] !== undefined) return titleCache[id];
+    try {
+      const ctl = new AbortController(); const to = setTimeout(() => ctl.abort(), 5000);
+      const r = await fetch('https://noembed.com/embed?url=' + encodeURIComponent('https://www.youtube.com/watch?v=' + id), { signal: ctl.signal });
+      clearTimeout(to);
+      const j = await r.json();
+      titleCache[id] = j && !j.error && j.title ? { t: j.title, a: j.author_name || '' } : null;
+    } catch { return undefined; } // network hiccup: don't cache
+    if (++titleDirty % 20 === 0) saveTitles();
+    return titleCache[id];
+  }
+  function saveTitles() {
+    const keys = Object.keys(titleCache);
+    if (keys.length > 4000) keys.slice(0, keys.length - 4000).forEach((k) => delete titleCache[k]);
+    LS.set('titles', titleCache);
+  }
+  async function mapLimit(arr, n, fn) {
+    const out = new Array(arr.length); let i = 0;
+    await Promise.all(Array.from({ length: Math.min(n, arr.length) }, async () => { while (i < arr.length) { const k = i++; out[k] = await fn(arr[k]); } }));
+    return out;
+  }
+  async function freeListFor(src, kind, s) {
+    if (src.pl) return readPlaylist(src.pl);
+    const ch = allChannels()[src.ch]; if (!ch || !ch.id) return [];
+    const tail = ch.id.slice(2);
+    if (kind === 'reel') return readPlaylist('UUSH' + tail);
+    let ids = await readPlaylist('UULF' + tail);
+    if (!ids.length) ids = await readPlaylist('UU' + tail);
+    return ids;
+  }
+  async function moreFree(feedKey, sources, kind, opts) {
+    const want = opts.want || 16, skip = opts.skip || new Set();
+    const st = stateFor(feedKey, sources.length);
+    const seen = new Set(st.items.map((i) => i.id));
+    const out = [];
+    let rounds = 0;
+    while (out.length < want && rounds < 12) {
+      const live = st.src.map((_, i) => i).filter((i) => !st.src[i].done);
+      if (!live.length) break;
+      const i = live[st.rr % live.length]; st.rr++; rounds++;
+      const s = st.src[i], src = sources[i];
+      if (!s.ids) { try { s.ids = await freeListFor(src, kind, s); } catch { s.ids = []; } }
+      const chunk = s.ids.slice(s.pos, s.pos + 12); s.pos += chunk.length;
+      if (s.pos >= s.ids.length) s.done = true;
+      const fresh = chunk.filter((id) => !seen.has(id) && !skip.has(id));
+      if (!fresh.length) continue;
+      const titles = await mapLimit(fresh, 6, titleOf);
+      const chLang = src.ch ? allChannels()[src.ch]?.l : 'auto';
+      const label = src.ch ? allChannels()[src.ch]?.name : '';
+      fresh.forEach((id, k) => {
+        const tt = titles[k];
+        const raw = tt ? tt.t : '';
+        if (!raw && (src.match || src.lang)) return;          // can't verify topic → skip
+        if (raw && BLOCK.test(raw)) return;
+        if (raw && src.match && !src.match.test(raw)) return;
+        if (raw && src.exclude && src.exclude.test(raw)) return;
+        const l = raw ? detectLang(raw, chLang, src.lang) : (src.lang || (chLang === 'hi' ? 'hi' : 'en'));
+        if (src.lang && l !== src.lang) return;
+        seen.add(id);
+        out.push({ id, t: raw ? cleanTitle(raw) : (label ? '▶ ' + label : '▶ Learning video'), c: opts.cat || '', l, lv: 'all', by: tt?.a || label || '', reel: kind === 'reel', api: 1 });
+      });
+    }
+    saveTitles();
+    st.items.push(...out);
+    if (st.items.length > MAX_ITEMS) st.items = st.items.slice(st.items.length - MAX_ITEMS);
+    LS.set('feed.' + feedKey, st);
+    return out;
+  }
+
   // ── parent tools ───────────────────────────────────────────
   function setKey(k) { LS.set('apikey', (k || '').trim()); quotaHitDate = ''; LS.del('quotaHit'); }
   async function testKey() {
@@ -347,11 +472,11 @@
   }
   function removeChannel(id) { LS.set('channels', customChannels().filter((c) => c.id !== id)); clearFeeds(); }
   function clearFeeds() {
-    try { Object.keys(localStorage).filter((k) => k.startsWith('ns.feed.') || k.startsWith('ns.search.')).forEach((k) => localStorage.removeItem(k)); } catch {}
+    try { Object.keys(localStorage).filter((k) => k.startsWith('ns.feed.') || k.startsWith('ns.pl.') || k.startsWith('ns.search.')).forEach((k) => localStorage.removeItem(k)); } catch {}
   }
 
   window.Feeds = {
-    hasKey, quotaOut, units, more, cached, exhausted, sourcesFor, reelSources,
+    hasKey, quotaOut, units, mode, more, cached, exhausted, sourcesFor, reelSources,
     setKey, testKey, addChannel, removeChannel, customChannels, clearFeeds,
     builtInChannels: () => Object.values(CHANNELS).map((c) => c.name),
     _internals: { accept, cleanTitle, detectLang, dur, BLOCK },

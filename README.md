@@ -16,8 +16,10 @@ A kid-safe **learning-video PWA** for Nursery to Class 5, in English and Hindi o
 
 YouTube can still show its own short ads on some videos. This app can't control that. Tip: use **Android App Pinning** or **iOS Guided Access** to keep the child inside the app.
 
-## ♾️ Unlimited videos & reels (free YouTube API key)
-Without a key the app shows its built-in list (121 videos + 24 reels). Add a **free YouTube Data API v3 key** and:
+## ♾️ Unlimited videos & reels — no setup needed
+- **192 hand-picked videos + 24 reels** are built in.
+- **Free mode (default, no key):** every section and Reels keep loading as the child scrolls. A hidden, muted YouTube player reads whole lists (up to 200 videos each) from trusted channels and topic playlists. Titles come from noembed.com, so the blocklist and topic filters still apply.
+- **Optional API key** (faster, plus YouTube's own *Made for Kids* check on every video). With a **free YouTube Data API v3 key**:
 - every section keeps loading new videos as the child scrolls (infinite scroll, hundreds per section)
 - Reels never run out (each trusted channel's Shorts shelf)
 - videos come only from **17 trusted kids' channels** (ChuChu TV, ChuChu TV Hindi, Super Simple Songs, CoComelon, Pinkfong, Pinkfong Hindi, Jack Hartmann, Kids Learning Tube, Dr. Binocs, Alphablocks, Numberblocks, Scratch Garden, Rock 'N Learn, Jugnu Kids, Infobells Hindi, KidsOne Hindi, MagicBox Hindi) plus hand-picked topic playlists
