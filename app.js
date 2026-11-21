@@ -3,7 +3,7 @@
  * Safety model
  *  1. Curated + trusted only: videos come from videos.js, parent additions, or (with an API key)
  *     trusted kids' channels / hand-picked playlists via feeds.js — each one must be YouTube
- *     "Made for Kids", embeddable, and pass a blocklist. Search is limited to trusted channels.
+ *     "Made for Kids", embeddable, and pass a blocklist.
  *  2. Locked player: the YouTube frame never receives a touch (pointer-events:none + shield),
  *     so YouTube's logo, title link, "More videos" and end-screen suggestions can't be opened.
  *  3. Self-healing: removed / non-embeddable videos are detected and hidden.
@@ -36,7 +36,7 @@
     broken: new Set(store.get('broken', [])),
     custom: store.get('custom', []),
     favItems: store.get('favItems', {}), // snapshot of fav'd API videos so they survive cache expiry
-    settings: Object.assign({ limitMin: 0, autoplay: false, searchAny: false }, store.get('settings', {})),
+    settings: Object.assign({ limitMin: 0, autoplay: false }, store.get('settings', {})),
     usage: store.get('usage', { date: today(), sec: 0 }),
     parentOpen: false,
   };
@@ -143,19 +143,6 @@
     state.level = b.dataset.level; store.set('level', state.level); syncSeg(); route();
   });
 
-  // ── search box ──────────────────────────────────────────────
-  $('#searchForm').addEventListener('submit', (e) => {
-    e.preventDefault();
-    const q = $('#searchInput').value.trim();
-    if (q) location.hash = '#search/' + encodeURIComponent(q);
-    $('#searchInput').blur();
-  });
-  $('#searchChips').addEventListener('click', (e) => {
-    const b = e.target.closest('button'); if (!b) return;
-    $('#searchInput').value = b.dataset.q;
-    location.hash = '#search/' + encodeURIComponent(b.dataset.q);
-  });
-
   // ── Home ────────────────────────────────────────────────────
   const SHELF_N = 16;
   function renderHome() {
@@ -241,61 +228,6 @@
     finally { catLoading = false; }
   }
 
-  // ── Search ──────────────────────────────────────────────────
-  let searchQ = '', searchNext = null, searchPages = 0, searchShown = new Set(), searchLoading = false;
-  function localSearch(q) {
-    const terms = norm(q).split(/\s+/).filter(Boolean);
-    const pool = new Map();
-    [...staticVideos(), ...apiItems.values()].forEach((v) => { if (!isReel(v)) pool.set(v.id, v); });
-    return [...pool.values()].filter((v) => {
-      const hay = norm(v.t + ' ' + (catById[v.c]?.en || '') + ' ' + (catById[v.c]?.hi || '') + ' ' + (v.by || ''));
-      return terms.every((t) => hay.includes(t));
-    }).filter(visible);
-  }
-  function renderSearch(q) {
-    searchQ = q; searchNext = null; searchPages = 0; searchShown = new Set();
-    $('#searchInput').value = q;
-    $('#searchTitle').textContent = `🔍 “${q}”`;
-    const local = localSearch(q);
-    lists.search = local;
-    local.forEach((v) => searchShown.add(v.id));
-    $('#searchList').innerHTML = local.map((v) => card(v, 'search')).join('');
-    const sen = $('#searchSentinel');
-    if (!F.hasKey()) {
-      setSentinel(sen, 'none');
-      if (!local.length) $('#searchList').innerHTML = `<div class="empty"><b>🔍</b>No videos found. Try “ABC”, “rhymes”, “गिनती” or “stories”.</div>`;
-      loaders.delete(sen); return;
-    }
-    setSentinel(sen, 'more');
-    attachSentinel(sen, () => loadMoreSearch(q));
-  }
-  async function loadMoreSearch(q) {
-    if (searchLoading || currentView !== 'search' || q !== searchQ) return;
-    const sen = $('#searchSentinel');
-    if (searchPages >= 4 || (searchPages > 0 && !searchNext) || F.quotaOut()) {
-      setSentinel(sen, searchShown.size ? 'end' : 'none');
-      if (!searchShown.size) $('#searchList').innerHTML = `<div class="empty"><b>🔍</b>No safe videos found for this. Try another word.</div>`;
-      return;
-    }
-    searchLoading = true; setSentinel(sen, 'loading');
-    try {
-      const res = await F.search(q, state.lang, searchNext || '');
-      if (q !== searchQ) return;
-      searchPages++; searchNext = res.next;
-      register(res.items);
-      const fresh = res.items.filter((v) => visible(v) && !searchShown.has(v.id));
-      fresh.forEach((v) => searchShown.add(v.id));
-      lists.search = [...(lists.search || []), ...fresh];
-      if (fresh.length) { $('#searchList .empty')?.remove(); $('#searchList').insertAdjacentHTML('beforeend', fresh.map((v) => card(v, 'search')).join('')); }
-      const done = !searchNext || searchPages >= 4;
-      if (done) {
-        setSentinel(sen, searchShown.size ? 'end' : 'none');
-        if (!searchShown.size) $('#searchList').innerHTML = `<div class="empty"><b>🔍</b>No safe videos found for this. Try another word.</div>`;
-      } else { setSentinel(sen, 'more'); io.unobserve(sen); io.observe(sen); }
-    } catch { setSentinel(sen, 'none'); toast('Search is resting for today. Try the sections!'); }
-    finally { searchLoading = false; }
-  }
-
   // ── Favourites ──────────────────────────────────────────────
   function renderFavs() {
     const items = [...state.favs].map(findItem).filter(Boolean).filter(playable);
@@ -317,8 +249,9 @@
   function showView(name) {
     currentView = name;
     $$('.view').forEach((v) => v.classList.toggle('active', v.id === 'view-' + name));
-    $$('.tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === name || ((name === 'cat' || name === 'search') && a.dataset.tab === 'home')));
+    $$('.tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === name || (name === 'cat' && a.dataset.tab === 'home')));
     $('.top').classList.toggle('hidden', name === 'reels' || name === 'parent');
+    document.body.classList.toggle('reels-open', name === 'reels');
   }
   function route() {
     const h = location.hash.slice(1) || 'home';
@@ -331,7 +264,6 @@
     if (name !== 'play') currentArg = arg;
     switch (name) {
       case 'cat': showView('cat'); renderCat(arg); break;
-      case 'search': showView('search'); renderSearch(arg); break;
       case 'favs': showView('favs'); renderFavs(); break;
       case 'reels': showView('reels'); openReels(arg); break;
       case 'parent': showView('parent'); renderParent(); break;
@@ -545,10 +477,19 @@
     save.favs();
   }
 
-  // ── reels (infinite) ────────────────────────────────────────
-  let reel = null, reelReady = false, reelList = [], reelIdx = -1, scrollT = null, reelBuilt = '', reelLoading = false;
+  // ── reels (infinite, native scroll-snap) ────────────────────
+  // One YouTube player lives on a layer above the feed. While the child swipes, the layer is
+  // moved with the card (transform, every animation frame), so the video slides like real reels.
+  // When the swipe settles on a new card, the next video loads into the same player.
+  let reel = null, reelReady = false, reelList = [], reelIdx = -1, reelBuilt = '', reelLoading = false;
+  let settleT = null, rafPending = false, userPaused = false;
   const feed = $('#reelFeed'), layer = $('#reelLayer');
-  const reelHTML = (v, i) => `<div class="reel" data-i="${i}" data-id="${esc(v.id)}"><div class="bg" style="background-image:url('${thumb(v.id, 'hqdefault')}')"></div><img loading="lazy" data-vid="${esc(v.id)}" src="${thumb(v.id)}" alt=""></div>`;
+  const HAS_SCROLLEND = 'onscrollend' in document.createElement('div');
+  const reelH = () => feed.clientHeight || 1;
+  const reelHTML = (v, i) => `<div class="reel" data-i="${i}" data-id="${esc(v.id)}">
+      <img class="bg" loading="lazy" src="${thumb(v.id)}" alt="">
+      <img class="fg" loading="lazy" data-vid="${esc(v.id)}" src="${thumb(v.id, 'hqdefault')}" alt="">
+    </div>`;
 
   function buildReels() {
     const seen = new Set();
@@ -577,78 +518,115 @@
       }
     } finally { reelLoading = false; }
   }
-  async function openReels(startId) {
+  function openReels(startId) {
     const rebuilt = buildReels();
     if (!reelList.length) { moreReels(); return; }
     let i = startId ? reelList.findIndex((v) => v.id === startId) : (rebuilt ? 0 : Math.max(0, reelIdx));
     if (i < 0) i = 0;
-    feed.scrollTop = i * feed.clientHeight;
-    reelIdx = -1;
+    feed.scrollTop = i * reelH();
+    reelIdx = -1; userPaused = false;
+    activateReel(i);
+  }
+  function positionLayer() {
+    rafPending = false;
+    if (reelIdx < 0) return;
+    layer.style.transform = `translate3d(0,${reelIdx * reelH() - feed.scrollTop}px,0)`;
+  }
+  function settle() {
+    clearTimeout(settleT);
+    if (currentView !== 'reels' || !reelList.length) return;
+    const i = Math.max(0, Math.min(reelList.length - 1, Math.round(feed.scrollTop / reelH())));
     activateReel(i);
   }
   async function activateReel(i) {
     if (i >= reelList.length - 4) moreReels();
-    if (i === reelIdx || !reelList[i]) { if (reel && reelReady && i === reelIdx) reel.playVideo(); return; }
+    if (!reelList[i]) return;
+    if (i === reelIdx) { // landed back on the same card
+      positionLayer();
+      if (!userPaused && reel && reelReady && reel.getPlayerState() !== YT.PlayerState.PLAYING) reel.playVideo();
+      return;
+    }
     if (overLimit()) { lockNow(); return; }
-    reelIdx = i;
+    reelIdx = i; userPaused = false;
     const v = reelList[i];
+    layer.classList.remove('show');            // instant: the card's thumbnail shows while loading
+    layer.style.transform = 'translate3d(0,0,0)';
     $('#reelTitle').textContent = v.t;
     $('#reelLang').outerHTML = langBadge(v.l).replace('class="badge', 'id="reelLang" class="badge');
     $('#reelFav').textContent = state.favs.has(v.id) ? '❤️' : '🤍';
     $('#reelPaused').classList.add('hidden');
-    layer.classList.remove('show');
     await ytReady;
-    if (location.hash.split('/')[0] !== '#reels') return;
+    if (currentView !== 'reels' || reelIdx !== i) return;
     if (!reel) {
       reel = new YT.Player('ytReel', {
         host: 'https://www.youtube-nocookie.com',
         videoId: v.id,
         playerVars: { ...PLAYER_VARS, autoplay: 1 },
         events: {
-          onReady: (e) => { reelReady = true; e.target.playVideo(); },
+          onReady: (e) => { reelReady = true; if (currentView === 'reels') e.target.playVideo(); },
           onStateChange: onReelState,
           onError: (e) => {
             if (!BAD_ERRORS.has(e.data)) return;
             const bad = reelList[reelIdx]; if (bad) markBroken(bad.id);
             toast('Skipping a video that is not available');
-            const n = Math.min(reelIdx + 1, reelList.length - 1);
-            feed.scrollTo({ top: n * feed.clientHeight, behavior: 'smooth' });
+            goReel(reelIdx + 1);
           },
         },
       });
     } else if (reelReady) reel.loadVideoById(v.id);
+    // If the browser blocked autoplay, show a big ▶ so the child knows to tap.
     setTimeout(() => {
       if (reelIdx === i && reel && reelReady && reel.getPlayerState() !== YT.PlayerState.PLAYING) $('#reelPaused').classList.remove('hidden');
-    }, 1800);
+    }, 2000);
+  }
+  function goReel(i) {
+    if (i < 0 || i >= reelList.length) return;
+    feed.scrollTo({ top: i * reelH(), behavior: 'smooth' });
   }
   function onReelState(e) {
     const s = e.data;
     if (s === YT.PlayerState.PLAYING) {
       if (overLimit()) { lockNow(); return; }
-      anyPlaying = true; layer.classList.add('show'); $('#reelPaused').classList.add('hidden');
+      anyPlaying = true; positionLayer(); layer.classList.add('show'); $('#reelPaused').classList.add('hidden');
     } else {
       anyPlaying = false;
-      if (s === YT.PlayerState.PAUSED) { layer.classList.remove('show'); $('#reelPaused').classList.remove('hidden'); }
-      if (s === YT.PlayerState.ENDED) {
-        layer.classList.remove('show');
-        const n = (reelIdx + 1) % reelList.length;
-        feed.scrollTo({ top: n * feed.clientHeight, behavior: 'smooth' });
-      }
+      if (s === YT.PlayerState.PAUSED && userPaused) $('#reelPaused').classList.remove('hidden');
+      if (s === YT.PlayerState.ENDED) goReel(reelIdx + 1 < reelList.length ? reelIdx + 1 : 0);
     }
+  }
+  function toggleReel() {
+    if (!reel || !reelReady) return;
+    if (reel.getPlayerState() === YT.PlayerState.PLAYING) { userPaused = true; reel.pauseVideo(); }
+    else { if (overLimit()) return lockNow(); userPaused = false; $('#reelPaused').classList.add('hidden'); reel.playVideo(); }
   }
   function pauseReel() {
     try { reel && reelReady && reel.pauseVideo(); } catch {}
     layer.classList.remove('show');
   }
   feed.addEventListener('scroll', () => {
-    layer.classList.remove('show');
-    clearTimeout(scrollT);
-    scrollT = setTimeout(() => activateReel(Math.round(feed.scrollTop / feed.clientHeight)), 160);
+    if (!rafPending) { rafPending = true; requestAnimationFrame(positionLayer); }
+    clearTimeout(settleT);
+    settleT = setTimeout(settle, HAS_SCROLLEND ? 500 : 140); // safety net when 'scrollend' is missing
   }, { passive: true });
-  feed.addEventListener('click', () => {
-    if (!reel || !reelReady) return;
-    if (reel.getPlayerState() === YT.PlayerState.PLAYING) reel.pauseVideo();
-    else { if (overLimit()) return lockNow(); reel.playVideo(); }
+  if (HAS_SCROLLEND) feed.addEventListener('scrollend', settle);
+  // Tap = play/pause, but never after a swipe
+  let down = null;
+  feed.addEventListener('pointerdown', (e) => { down = { x: e.clientX, y: e.clientY }; }, { passive: true });
+  feed.addEventListener('click', (e) => {
+    const moved = down ? Math.abs(e.clientX - down.x) + Math.abs(e.clientY - down.y) : 0;
+    down = null;
+    if (moved > 12) return;
+    toggleReel();
+  });
+  window.addEventListener('keydown', (e) => {
+    if (currentView !== 'reels') return;
+    if (e.key === 'ArrowDown') { e.preventDefault(); goReel(reelIdx + 1); }
+    if (e.key === 'ArrowUp') { e.preventDefault(); goReel(reelIdx - 1); }
+    if (e.key === ' ') { e.preventDefault(); toggleReel(); }
+  });
+  window.addEventListener('resize', () => {
+    if (currentView !== 'reels' || reelIdx < 0) return;
+    feed.scrollTop = reelIdx * reelH(); positionLayer();
   });
   $('#reelFav').addEventListener('click', (e) => {
     e.stopPropagation(); const v = reelList[reelIdx]; if (!v) return;
@@ -718,10 +696,10 @@
       <div class="view-head"><h1>🔒 Parent Zone</h1><span style="flex:1"></span><button class="pill" id="pLock">Lock</button></div>
 
       <div class="box">
-        <h3>♾️ Unlimited videos & search</h3>
+        <h3>♾️ Unlimited videos</h3>
         <p>Status: <b style="color:${keyOn ? 'var(--ok)' : '#B23A48'}">${keyOn ? (F.quotaOut() ? 'ON — daily limit reached, back tomorrow' : 'ON') : 'OFF — showing the built-in list only'}</b>
           ${keyOn ? ` · ${F.units().toLocaleString()} / 10,000 units used today` : ''}</p>
-        <p>With a free YouTube API key, every section keeps loading new videos as your child scrolls, Reels never end, and Search works.
+        <p>With a free YouTube API key, every section keeps loading new videos as your child scrolls, and Reels never end.
           Only videos from trusted kids’ channels and hand-picked playlists that YouTube marks <b>Made for Kids</b> are shown.</p>
         <label class="field">YouTube Data API key ${fromConfig ? '(set in config.js)' : ''}
           <input id="kKey" placeholder="AIza…" value="${esc(store.get('apikey', ''))}" autocomplete="off" spellcheck="false"></label>
@@ -742,8 +720,6 @@
             <li>Paste the key above and tap <b>Save & test</b>. It’s free (10,000 units/day ≈ 4,000+ videos a day).</li>
           </ol>
         </details>
-        <label class="check" style="margin-top:8px"><input type="checkbox" id="kAny" ${state.settings.searchAny ? 'checked' : ''}>
-          Search: also allow other “Made for Kids” channels (not recommended)</label>
       </div>
 
       <div class="box">
@@ -865,7 +841,6 @@
     };
     $('#kClear') && ($('#kClear').onclick = () => { F.setKey(''); F.clearFeeds(); reelBuilt = ''; renderPanel(); toast('Key removed'); });
     $('#kRefresh').onclick = () => { F.clearFeeds(); apiItems.clear(); Object.values(state.favItems).forEach((it) => apiItems.set(it.id, it)); reelBuilt = ''; toast('Feeds will reload fresh'); };
-    $('#kAny').onchange = (e) => { state.settings.searchAny = e.target.checked; save.settings(); F.clearFeeds(); };
     // channels
     $('#cAdd').onclick = async () => {
       const err = $('#cErr'); err.style.color = ''; err.textContent = 'Checking…';
@@ -938,7 +913,7 @@
         Object.values(d.favItems || {}).forEach((it) => {
           if (it && ID_RE.test(it.id) && typeof it.t === 'string' && catById[it.c]) state.favItems[it.id] = { id: it.id, t: it.t.slice(0, 70), c: it.c, l: it.l === 'hi' ? 'hi' : 'en', lv: 'all', reel: !!it.reel, api: 1 };
         });
-        state.settings = { limitMin: Number(d.settings?.limitMin) || 0, autoplay: !!d.settings?.autoplay, searchAny: !!d.settings?.searchAny };
+        state.settings = { limitMin: Number(d.settings?.limitMin) || 0, autoplay: !!d.settings?.autoplay };
         const chans = (d.channels || []).filter((c) => c && /^UC[A-Za-z0-9_-]{22}$/.test(c.id) && catById[c.c])
           .map((c) => ({ key: 'c_' + c.id, id: c.id, name: String(c.name || c.id).slice(0, 60), l: ['en', 'hi', 'auto'].includes(c.l) ? c.l : 'en', c: c.c }));
         store.set('channels', chans);

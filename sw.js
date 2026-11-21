@@ -1,6 +1,6 @@
 /* Nanhi Seekh service worker — caches the app shell, fonts and thumbnails.
  * Videos themselves always stream from YouTube (they can't be cached). */
-const VERSION = 'ns-v2';
+const VERSION = 'ns-v3';
 const SHELL = [
   './', './index.html', './styles.css', './app.js', './videos.js', './feeds.js', './config.js', './manifest.webmanifest',
   './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png',

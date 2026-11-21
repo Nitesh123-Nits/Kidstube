@@ -1,5 +1,5 @@
 /*
- * Nanhi Seekh — unlimited feeds + safe search (YouTube Data API v3).
+ * Nanhi Seekh — unlimited feeds (YouTube Data API v3).
  *
  * Every video that comes in through here must pass ALL of:
  *   • from a trusted kids' channel or a hand-picked topic playlist (below / parent-added)
@@ -7,10 +7,9 @@
  *   • embeddable, public, not live
  *   • title not matching the blocklist (scary / prank / gaming / etc.)
  *   • fits the section's topic filter (for mixed channels)
- * Search is limited to trusted channels unless a parent explicitly widens it.
  *
- * Quota (free key = 10,000 units/day): a page of 50 videos costs ~2 units,
- * a search costs ~101 units. Results are cached on the device for 12–24 h.
+ * Quota (free key = 10,000 units/day): a page of 50 videos costs ~2 units.
+ * Results are cached on the device for 12 h.
  */
 (() => {
   'use strict';
@@ -120,7 +119,7 @@
     del(k) { try { localStorage.removeItem('ns.' + k); } catch {} },
   };
   const today = () => new Date().toISOString().slice(0, 10);
-  // purge old search caches
+  // purge caches left by the old search feature
   try {
     Object.keys(localStorage).filter((k) => k.startsWith('ns.search.')).forEach((k) => {
       const v = JSON.parse(localStorage.getItem(k) || '{}'); if (!v.ts || Date.now() - v.ts > 24 * 3600e3) localStorage.removeItem(k);
@@ -176,11 +175,6 @@
     } catch (e) { if (e.quota || e.noKey) throw e; chMap[c.handle] = null; }
     LS.set('chmap', chMap);
     return chMap[c.handle];
-  }
-  async function trustedIds() {
-    const ids = new Set();
-    for (const k of Object.keys(allChannels())) { try { const id = await channelId(k); if (id) ids.add(id); } catch (e) { if (e.quota) break; } }
-    return ids;
   }
   function sourcesFor(cat) {
     const extra = customChannels().filter((c) => c.c === cat).map((c) => ({ ch: c.key }));
@@ -324,42 +318,6 @@
     return busy[feedKey].finally(() => { busy[feedKey] = null; });
   }
 
-  // ── search ─────────────────────────────────────────────────
-  /** Returns {items, next} — trusted channels only unless parent allowed wider search. */
-  async function search(q, lang, pageToken) {
-    const ck = 'search.' + (lang || 'all') + '.' + q.toLowerCase() + '.' + (pageToken || '');
-    const hit = LS.get(ck, null);
-    if (hit && Date.now() - hit.ts < 24 * 3600e3) return hit;
-    if (!hasKey() || quotaOut()) return { items: [], next: null };
-    const allowAny = !!LS.get('settings', {}).searchAny;
-    const query = /\b(kids?|children|bachon|bachchon|बच्चों)\b/i.test(q) ? q : q + (lang === 'hi' ? ' bachon ke liye' : ' for kids');
-    const j = await api('search', {
-      part: 'id', q: query, type: 'video', safeSearch: 'strict', videoEmbeddable: 'true', maxResults: 50,
-      relevanceLanguage: lang === 'hi' ? 'hi' : lang === 'en' ? 'en' : '', pageToken: pageToken || '',
-    }, 100);
-    const ids = (j.items || []).map((i) => i.id?.videoId).filter(Boolean);
-    const vids = ids.length ? await details(ids) : [];
-    const trusted = allowAny ? null : await trustedIds();
-    const items = vids
-      .filter((v) => accept(v, 'main', null) && (allowAny || trusted.has(v.snippet?.channelId)))
-      .map((v) => toItem(v, null, guessCat(v.snippet?.title || ''), 'main'))
-      .filter((it) => !lang || lang === 'all' || it.l === lang);
-    const res = { ts: Date.now(), items, next: j.nextPageToken || null };
-    LS.set(ck, res);
-    return res;
-  }
-  function guessCat(t) {
-    if (RX.varna.test(t)) return 'varna';
-    if (RX.story.test(t)) return 'stories';
-    if (RX.maths.test(t)) return 'maths';
-    if (RX.abc.test(t)) return 'abc';
-    if (RX.count.test(t)) return 'numbers';
-    if (RX.science.test(t)) return 'science';
-    if (RX.habits.test(t)) return 'habits';
-    if (RX.world.test(t)) return 'world';
-    return /[ऀ-ॿ]|hindi|balgeet/i.test(t) ? 'balgeet' : 'rhymes';
-  }
-
   // ── parent tools ───────────────────────────────────────────
   function setKey(k) { LS.set('apikey', (k || '').trim()); quotaHitDate = ''; LS.del('quotaHit'); }
   async function testKey() {
@@ -393,9 +351,9 @@
   }
 
   window.Feeds = {
-    hasKey, quotaOut, units, more, cached, exhausted, search, sourcesFor, reelSources,
+    hasKey, quotaOut, units, more, cached, exhausted, sourcesFor, reelSources,
     setKey, testKey, addChannel, removeChannel, customChannels, clearFeeds,
     builtInChannels: () => Object.values(CHANNELS).map((c) => c.name),
-    _internals: { accept, cleanTitle, detectLang, dur, BLOCK, guessCat },
+    _internals: { accept, cleanTitle, detectLang, dur, BLOCK },
   };
 })();
