@@ -1,5 +1,7 @@
 # Nanhi Seekh · नन्ही सीख
 
+🔗 **Live app:** [https://nitesh123-nits.github.io/kidstube/](https://nitesh123-nits.github.io/kidstube/) · installable as a PWA (open it on your phone → *Add to Home screen*)
+
 A kid-safe **learning-video PWA** for Nursery to Class 5, in English and Hindi only. It has rhymes, ABC and phonics, varnamala, ginti, tables and pahada, shapes and animals, science, moral stories, and good-habit and positive-word songs, plus a vertical **Reels** feed of short learning clips.
 
 ## Why it's safe
