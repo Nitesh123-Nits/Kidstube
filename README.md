@@ -16,6 +16,17 @@ A kid-safe **learning-video PWA** for Nursery to Class 5, in English and Hindi o
 
 YouTube can still show its own short ads on some videos. This app can't control that. Tip: use **Android App Pinning** or **iOS Guided Access** to keep the child inside the app.
 
+## ♾️ Unlimited videos, reels & search (free YouTube API key)
+Without a key the app shows its built-in list (121 videos + 24 reels). Add a **free YouTube Data API v3 key** and:
+- every section keeps loading new videos as the child scrolls (infinite scroll, hundreds per section)
+- Reels never run out (each trusted channel's Shorts shelf)
+- the search bar finds videos across **17 trusted kids' channels** (ChuChu TV, ChuChu TV Hindi, Super Simple Songs, CoComelon, Pinkfong, Pinkfong Hindi, Jack Hartmann, Kids Learning Tube, Dr. Binocs, Alphablocks, Numberblocks, Scratch Garden, Rock 'N Learn, Jugnu Kids, Infobells Hindi, KidsOne Hindi, MagicBox Hindi) plus hand-picked topic playlists
+
+Every fetched video must pass all of these: comes from a trusted channel or playlist, YouTube marks it **Made for Kids**, it is embeddable/public/not live, its title passes a blocklist (scary, prank, gaming and so on), and for mixed channels its title fits the section's topic. Parents can block any video while it plays (🚫 + PIN) and add more trusted channels.
+
+**Get a key (5 min):** go to console.cloud.google.com, create a project, then **APIs & Services → Library → YouTube Data API v3 → Enable**, then **Credentials → Create credentials → API key**. Restrict it to *Websites* `https://nitesh123-nits.github.io/*` and to *YouTube Data API v3*. Then either paste it in **Parent Zone → Unlimited videos**, or put it in `config.js` so every device gets it.
+The free quota is 10,000 units a day. One page of 50 videos costs about 2 units and one search about 101 units, and results are cached on the device for 12–24 hours.
+
 ## Features
 - 121 curated videos in 10 categories, plus 24 reels
 - Language filter (All / English / हिंदी) and class filter (Nursery–KG / Class 1–5)
@@ -48,7 +59,9 @@ On GitHub, go to **Settings → Pages → Deploy from branch → `main` / root**
 index.html            layout (views, locked player, lock screen, tabs)
 styles.css            design
 videos.js             the whitelist (categories, videos, reels)
-app.js                router, player, reels, parent zone, screen time
+app.js                router, player, infinite scroll, search, reels, parent zone, screen time
+feeds.js              trusted channels/playlists, YouTube API feed engine, safety filters
+config.js             optional baked-in API key
 sw.js                 offline cache for the app shell, fonts and thumbnails
 manifest.webmanifest  install metadata
 icons/                app icons

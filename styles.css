@@ -270,3 +270,41 @@ main { padding-bottom: calc(var(--tabs-h) + var(--safe-b) + 12px); }
   .ctl { width: 42px; height: 42px; }
 }
 @media (max-width: 360px) { .grid { grid-template-columns: 1fr; } }
+
+/* ── Search ─────────────────────────────────────────── */
+.search {
+  order: 5; width: 100%; display: flex; align-items: center; gap: 6px;
+  background: var(--paper); border: 2px solid var(--line); border-radius: 999px; padding: 3px 4px 3px 12px;
+}
+.search .s-ico { font-size: 18px; }
+.search input {
+  flex: 1; min-width: 0; border: 0; outline: 0; background: none; font: inherit; font-size: 17px; font-weight: 600; color: var(--ink);
+  -webkit-user-select: text; user-select: text; padding: 6px 0;
+}
+.search input::-webkit-search-cancel-button { -webkit-appearance: none; }
+.s-go { background: var(--ink); color: #fff; border-radius: 999px; padding: 6px 16px; font-weight: 800; }
+.chips { order: 6; width: 100%; display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
+.chips::-webkit-scrollbar { display: none; }
+.chips button {
+  flex: none; padding: 3px 12px; border-radius: 999px; background: var(--paper); border: 2px solid var(--line);
+  font-weight: 700; font-size: 14px; white-space: nowrap;
+}
+.chips button:active { background: var(--ink); color: #fff; }
+
+/* ── Infinite scroll ────────────────────────────────── */
+.sentinel { min-height: 40px; display: flex; align-items: center; justify-content: center; gap: 10px; padding: 18px 0; font-weight: 700; color: var(--muted); }
+.sentinel.none { min-height: 1px; padding: 0; }
+.spinner { width: 22px; height: 22px; border-radius: 50%; border: 3px solid var(--line); border-top-color: var(--accent); animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.more-card {
+  scroll-snap-align: start; align-items: center; justify-content: center; text-align: center; gap: 4px;
+  background: var(--c); color: #fff; border-color: transparent; font-weight: 800; font-size: 17px; line-height: 1.2; min-height: 150px;
+}
+.more-card span { font-size: 34px; }
+.icon-btn.small { font-size: 18px; opacity: .55; }
+.howto { margin-top: 10px; font-weight: 600; color: var(--muted); }
+.howto summary { cursor: pointer; color: var(--ink); font-weight: 800; }
+.howto li { margin: 4px 0; }
+.howto code { background: #F4ECDD; padding: 1px 5px; border-radius: 6px; -webkit-user-select: all; user-select: all; }
+.box p b { color: var(--ink); }
+button:disabled { opacity: .5; cursor: not-allowed; }

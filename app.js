@@ -1,19 +1,18 @@
 /* Nanhi Seekh — kid-safe learning video PWA
  *
  * Safety model
- *  1. Whitelist only: the app plays IDs from videos.js or ones a parent added behind the PIN.
- *     There is no YouTube search, no links out, no comments, no recommendations.
- *  2. Locked player: the YouTube frame never receives a touch (pointer-events:none + a shield),
- *     so the YouTube logo, title link, "More videos" and end-screen suggestions can't be opened.
- *     Pause and end states are covered by the app's own poster / end card.
- *  3. Self-healing list: removed or non-embeddable videos are detected (thumbnail check +
- *     player error) and hidden automatically.
- *  4. Parent Zone (PIN): hide/add videos, daily screen-time limit, autoplay, backup.
+ *  1. Curated + trusted only: videos come from videos.js, parent additions, or (with an API key)
+ *     trusted kids' channels / hand-picked playlists via feeds.js — each one must be YouTube
+ *     "Made for Kids", embeddable, and pass a blocklist. Search is limited to trusted channels.
+ *  2. Locked player: the YouTube frame never receives a touch (pointer-events:none + shield),
+ *     so YouTube's logo, title link, "More videos" and end-screen suggestions can't be opened.
+ *  3. Self-healing: removed / non-embeddable videos are detected and hidden.
+ *  4. Parent Zone (PIN): hide/add videos and channels, screen-time limit, API key, backup.
  */
 (() => {
   'use strict';
 
-  // ── tiny helpers ────────────────────────────────────────────
+  // ── helpers ─────────────────────────────────────────────────
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -21,10 +20,11 @@
   const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
   const today = () => new Date().toISOString().slice(0, 10);
   const ID_RE = /^[A-Za-z0-9_-]{11}$/;
+  const norm = (s) => String(s || '').toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '');
 
   const store = {
     get(k, d) { try { const v = localStorage.getItem('ns.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
-    set(k, v) { try { localStorage.setItem('ns.' + k, JSON.stringify(v)); } catch { /* storage full / private mode */ } },
+    set(k, v) { try { localStorage.setItem('ns.' + k, JSON.stringify(v)); } catch { /* full */ } },
   };
 
   // ── state ───────────────────────────────────────────────────
@@ -35,12 +35,13 @@
     hidden: new Set(store.get('hidden', [])),
     broken: new Set(store.get('broken', [])),
     custom: store.get('custom', []),
-    settings: Object.assign({ limitMin: 0, autoplay: false }, store.get('settings', {})),
+    favItems: store.get('favItems', {}), // snapshot of fav'd API videos so they survive cache expiry
+    settings: Object.assign({ limitMin: 0, autoplay: false, searchAny: false }, store.get('settings', {})),
     usage: store.get('usage', { date: today(), sec: 0 }),
     parentOpen: false,
   };
   const save = {
-    favs: () => store.set('favs', [...state.favs]),
+    favs: () => { store.set('favs', [...state.favs]); store.set('favItems', state.favItems); },
     hidden: () => store.set('hidden', [...state.hidden]),
     broken: () => store.set('broken', [...state.broken]),
     custom: () => store.set('custom', state.custom),
@@ -48,15 +49,32 @@
     usage: () => store.set('usage', state.usage),
   };
 
+  const F = window.Feeds;
   const catById = Object.fromEntries(CATEGORIES.map((c) => [c.id, c]));
-  const allVideos = () => [...VIDEOS, ...state.custom.filter((v) => !v.reel)];
-  const allReels = () => [...REELS, ...state.custom.filter((v) => v.reel)];
-  const findItem = (id) => allVideos().find((v) => v.id === id) || allReels().find((v) => v.id === id);
+  const STATIC_IDS = new Set([...VIDEOS, ...REELS].map((v) => v.id));
+
+  // Registry of every API video we have seen (id → item)
+  const apiItems = new Map();
+  function register(items) { items.forEach((it) => { if (!STATIC_IDS.has(it.id)) apiItems.set(it.id, it); }); return items; }
+  CATEGORIES.forEach((c) => register(F.cached('cat:' + c.id)));
+  register(F.cached('reels'));
+  Object.values(state.favItems).forEach((it) => apiItems.set(it.id, it));
+
+  const staticVideos = () => [...VIDEOS, ...state.custom.filter((v) => !v.reel)];
+  const staticReels = () => [...REELS, ...state.custom.filter((v) => v.reel)];
+  const catVideos = (cid) => {
+    const s = staticVideos().filter((v) => v.c === cid);
+    const seen = new Set(s.map((v) => v.id));
+    return [...s, ...F.cached('cat:' + cid).filter((v) => !seen.has(v.id))];
+  };
+  const findItem = (id) => staticVideos().find((v) => v.id === id) || staticReels().find((v) => v.id === id) || apiItems.get(id);
+  const isReel = (v) => !!v && (v.reel || REELS.some((r) => r.id === v.id));
   const playable = (v) => !state.hidden.has(v.id) && !state.broken.has(v.id);
   const langOk = (v) => state.lang === 'all' || v.l === 'both' || v.l === state.lang;
   const levelOk = (v) => state.level === 'all' || !v.lv || v.lv === 'all' || v.lv === state.level;
   const visible = (v) => playable(v) && langOk(v) && levelOk(v);
   const langBadge = (l) => (l === 'hi' ? '<span class="badge hi">हिं</span>' : l === 'both' ? '<span class="badge">EN·हिं</span>' : '<span class="badge en">EN</span>');
+  const skipSet = () => new Set([...STATIC_IDS, ...state.hidden, ...state.broken]);
 
   // ── toast ───────────────────────────────────────────────────
   let toastT;
@@ -66,16 +84,15 @@
   }
 
   // ── broken-video detection ──────────────────────────────────
-  // YouTube serves a 120×90 grey placeholder for ids that no longer exist.
   function markBroken(id) {
     if (state.broken.has(id)) return;
     state.broken.add(id); save.broken();
-    $$(`[data-id="${CSS.escape(id)}"]`).forEach((el) => el.remove());
+    $$(`[data-id="${CSS.escape(id)}"]`).forEach((el) => { if (!el.closest('#reelFeed')) el.remove(); });
   }
-  function onThumbLoad(e) {
+  document.addEventListener('load', (e) => {
     const img = e.target;
-    if (img.naturalWidth === 120 && img.dataset.vid) markBroken(img.dataset.vid);
-  }
+    if (img.tagName === 'IMG' && img.dataset.vid && img.naturalWidth === 120) markBroken(img.dataset.vid);
+  }, true);
   function checkThumb(id) {
     return new Promise((res) => {
       const i = new Image();
@@ -93,9 +110,24 @@
       <div class="meta"><span class="title">${esc(v.t)}</span>${langBadge(v.l)}</div>
     </button>`;
   }
-  // Context = which list "Up next" should come from
+  // Context lists drive "Up next"
   const lists = {};
-  function ctxList(ctx) { return (lists[ctx] || []).filter(visible); }
+  const ctxList = (ctx) => (lists[ctx] || []).filter(visible);
+
+  // ── infinite scroll plumbing ────────────────────────────────
+  // One sentinel per view; when it scrolls into view, the view's loader runs.
+  const loaders = new Map(); // sentinel element → async fn
+  const io = new IntersectionObserver((entries) => {
+    entries.forEach((en) => { if (en.isIntersecting) { const fn = loaders.get(en.target); fn && fn(); } });
+  }, { rootMargin: '600px 0px' });
+  function attachSentinel(el, fn) {
+    loaders.set(el, fn); io.unobserve(el); io.observe(el);
+  }
+  function setSentinel(el, mode) { // 'loading' | 'more' | 'end' | 'none'
+    el.className = 'sentinel ' + mode;
+    el.innerHTML = mode === 'loading' ? '<span class="spinner"></span> Loading more videos…'
+      : mode === 'end' ? '🎉 You have seen everything here! · सब देख लिया!' : '';
+  }
 
   // ── filters UI ──────────────────────────────────────────────
   function syncSeg() {
@@ -104,72 +136,206 @@
   }
   $('#langSeg').addEventListener('click', (e) => {
     const b = e.target.closest('button'); if (!b) return;
-    state.lang = b.dataset.lang; store.set('lang', state.lang); syncSeg(); route();
+    state.lang = b.dataset.lang; store.set('lang', state.lang); syncSeg(); reelBuilt = ''; route();
   });
   $('#levelSeg').addEventListener('click', (e) => {
     const b = e.target.closest('button'); if (!b) return;
     state.level = b.dataset.level; store.set('level', state.level); syncSeg(); route();
   });
 
-  // ── views ───────────────────────────────────────────────────
+  // ── search box ──────────────────────────────────────────────
+  $('#searchForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const q = $('#searchInput').value.trim();
+    if (q) location.hash = '#search/' + encodeURIComponent(q);
+    $('#searchInput').blur();
+  });
+  $('#searchChips').addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    $('#searchInput').value = b.dataset.q;
+    location.hash = '#search/' + encodeURIComponent(b.dataset.q);
+  });
+
+  // ── Home ────────────────────────────────────────────────────
+  const SHELF_N = 16;
   function renderHome() {
-    const vids = allVideos().filter(visible);
     $('#catGrid').innerHTML = CATEGORIES.map((c) => {
-      const n = vids.filter((v) => v.c === c.id).length;
-      if (!n) return '';
-      return `<a class="cat" href="#cat/${c.id}" style="background:${c.color}"><span class="e">${c.emoji}</span><span>${esc(c.en)}<small>${esc(c.hi)} · ${n}</small></span></a>`;
+      const n = catVideos(c.id).filter(visible).length;
+      if (!n && !F.hasKey()) return '';
+      const label = F.hasKey() ? '∞' : n;
+      return `<a class="cat" href="#cat/${c.id}" style="background:${c.color}"><span class="e">${c.emoji}</span><span>${esc(c.en)}<small>${esc(c.hi)} · ${label}</small></span></a>`;
     }).join('');
-    $('#shelves').innerHTML = CATEGORIES.map((c) => {
-      const list = vids.filter((v) => v.c === c.id);
-      if (!list.length) return '';
-      lists['cat:' + c.id] = allVideos().filter((v) => v.c === c.id);
-      return `<section class="shelf"><div class="shelf-head"><h2><i style="background:${c.color}"></i>${esc(c.en)}</h2><a href="#cat/${c.id}">See all ›</a></div>
-        <div class="row">${list.slice(0, 12).map((v) => card(v, 'cat:' + c.id)).join('')}</div></section>`;
-    }).join('') || `<div class="empty"><b>🙈</b>No videos for this filter. Try “All”.</div>`;
+    $('#shelves').innerHTML = CATEGORIES.map((c) => `<section class="shelf" data-shelf="${c.id}"></section>`).join('');
+    CATEGORIES.forEach((c) => renderShelf(c.id));
+    if (!$('#shelves .card')) $('#shelves').innerHTML = `<div class="empty"><b>🙈</b>No videos for this filter. Try “All”.</div>`;
+    warmHome();
   }
+  function renderShelf(cid) {
+    const el = $(`[data-shelf="${cid}"]`); if (!el) return;
+    const c = catById[cid];
+    lists['cat:' + cid] = catVideos(cid);
+    const list = ctxList('cat:' + cid);
+    if (!list.length) { el.innerHTML = ''; return; }
+    el.innerHTML = `<div class="shelf-head"><h2><i style="background:${c.color}"></i>${esc(c.en)}</h2><a href="#cat/${cid}">See all ›</a></div>
+      <div class="row">${list.slice(0, SHELF_N).map((v) => card(v, 'cat:' + cid)).join('')}
+      <a class="card more-card" href="#cat/${cid}" style="--c:${c.color}"><span>${c.emoji}</span>See all<br>${F.hasKey() ? 'unlimited' : list.length} videos ›</a></div>`;
+  }
+  let warming = false;
+  async function warmHome() {
+    if (warming || !F.hasKey()) return;
+    warming = true;
+    try {
+      for (const c of CATEGORIES) {
+        if (F.cached('cat:' + c.id).length >= 8) continue;
+        const got = register(await F.more('cat:' + c.id, F.sourcesFor(c.id), 'main', { want: 12, skip: skipSet(), cat: c.id }));
+        if (got.length && currentView === 'home') renderShelf(c.id);
+        if (F.quotaOut()) break;
+      }
+    } finally { warming = false; }
+  }
+
+  // ── Category (infinite) ─────────────────────────────────────
+  let catShown = new Set();
   function renderCat(cid) {
     const c = catById[cid]; if (!c) { location.hash = '#home'; return; }
     $('#catTitle').innerHTML = `${c.emoji} ${esc(c.en)} <small style="color:var(--muted);font-size:16px">· ${esc(c.hi)}</small>`;
-    lists['cat:' + cid] = allVideos().filter((v) => v.c === cid);
+    lists['cat:' + cid] = catVideos(cid);
     const list = ctxList('cat:' + cid);
-    $('#catList').innerHTML = list.map((v) => card(v, 'cat:' + cid)).join('') || `<div class="empty"><b>🙈</b>Nothing here for this filter.</div>`;
+    catShown = new Set(list.map((v) => v.id));
+    $('#catList').innerHTML = list.map((v) => card(v, 'cat:' + cid)).join('');
+    const sen = $('#catSentinel');
+    if (!F.hasKey() || F.exhausted('cat:' + cid, F.sourcesFor(cid).length)) {
+      setSentinel(sen, list.length ? 'end' : 'none');
+      if (!list.length) $('#catList').innerHTML = `<div class="empty"><b>🙈</b>Nothing here for this filter.</div>`;
+      loaders.delete(sen); return;
+    }
+    setSentinel(sen, 'more');
+    attachSentinel(sen, () => loadMoreCat(cid));
   }
+  let catLoading = false;
+  async function loadMoreCat(cid) {
+    if (catLoading || currentView !== 'cat' || currentArg !== cid) return;
+    const sen = $('#catSentinel');
+    if (F.quotaOut()) { setSentinel(sen, 'end'); return; }
+    catLoading = true; setSentinel(sen, 'loading');
+    try {
+      let added = 0, rounds = 0;
+      while (added < 8 && rounds < 3) {
+        rounds++;
+        const got = register(await F.more('cat:' + cid, F.sourcesFor(cid), 'main', { want: 16, skip: skipSet(), cat: cid }));
+        if (currentView !== 'cat' || currentArg !== cid) return;
+        lists['cat:' + cid] = catVideos(cid);
+        const fresh = got.filter((v) => visible(v) && !catShown.has(v.id));
+        fresh.forEach((v) => catShown.add(v.id));
+        if (fresh.length) {
+          $('#catList .empty')?.remove();
+          $('#catList').insertAdjacentHTML('beforeend', fresh.map((v) => card(v, 'cat:' + cid)).join(''));
+        }
+        added += fresh.length;
+        if (!got.length) break;
+      }
+      const done = F.exhausted('cat:' + cid, F.sourcesFor(cid).length) || F.quotaOut();
+      setSentinel(sen, done ? 'end' : 'more');
+      if (!done) { io.unobserve(sen); io.observe(sen); } // re-trigger if still visible
+    } catch { setSentinel(sen, 'more'); }
+    finally { catLoading = false; }
+  }
+
+  // ── Search ──────────────────────────────────────────────────
+  let searchQ = '', searchNext = null, searchPages = 0, searchShown = new Set(), searchLoading = false;
+  function localSearch(q) {
+    const terms = norm(q).split(/\s+/).filter(Boolean);
+    const pool = new Map();
+    [...staticVideos(), ...apiItems.values()].forEach((v) => { if (!isReel(v)) pool.set(v.id, v); });
+    return [...pool.values()].filter((v) => {
+      const hay = norm(v.t + ' ' + (catById[v.c]?.en || '') + ' ' + (catById[v.c]?.hi || '') + ' ' + (v.by || ''));
+      return terms.every((t) => hay.includes(t));
+    }).filter(visible);
+  }
+  function renderSearch(q) {
+    searchQ = q; searchNext = null; searchPages = 0; searchShown = new Set();
+    $('#searchInput').value = q;
+    $('#searchTitle').textContent = `🔍 “${q}”`;
+    const local = localSearch(q);
+    lists.search = local;
+    local.forEach((v) => searchShown.add(v.id));
+    $('#searchList').innerHTML = local.map((v) => card(v, 'search')).join('');
+    const sen = $('#searchSentinel');
+    if (!F.hasKey()) {
+      setSentinel(sen, 'none');
+      if (!local.length) $('#searchList').innerHTML = `<div class="empty"><b>🔍</b>No videos found. Try “ABC”, “rhymes”, “गिनती” or “stories”.</div>`;
+      loaders.delete(sen); return;
+    }
+    setSentinel(sen, 'more');
+    attachSentinel(sen, () => loadMoreSearch(q));
+  }
+  async function loadMoreSearch(q) {
+    if (searchLoading || currentView !== 'search' || q !== searchQ) return;
+    const sen = $('#searchSentinel');
+    if (searchPages >= 4 || (searchPages > 0 && !searchNext) || F.quotaOut()) {
+      setSentinel(sen, searchShown.size ? 'end' : 'none');
+      if (!searchShown.size) $('#searchList').innerHTML = `<div class="empty"><b>🔍</b>No safe videos found for this. Try another word.</div>`;
+      return;
+    }
+    searchLoading = true; setSentinel(sen, 'loading');
+    try {
+      const res = await F.search(q, state.lang, searchNext || '');
+      if (q !== searchQ) return;
+      searchPages++; searchNext = res.next;
+      register(res.items);
+      const fresh = res.items.filter((v) => visible(v) && !searchShown.has(v.id));
+      fresh.forEach((v) => searchShown.add(v.id));
+      lists.search = [...(lists.search || []), ...fresh];
+      if (fresh.length) { $('#searchList .empty')?.remove(); $('#searchList').insertAdjacentHTML('beforeend', fresh.map((v) => card(v, 'search')).join('')); }
+      const done = !searchNext || searchPages >= 4;
+      if (done) {
+        setSentinel(sen, searchShown.size ? 'end' : 'none');
+        if (!searchShown.size) $('#searchList').innerHTML = `<div class="empty"><b>🔍</b>No safe videos found for this. Try another word.</div>`;
+      } else { setSentinel(sen, 'more'); io.unobserve(sen); io.observe(sen); }
+    } catch { setSentinel(sen, 'none'); toast('Search is resting for today. Try the sections!'); }
+    finally { searchLoading = false; }
+  }
+
+  // ── Favourites ──────────────────────────────────────────────
   function renderFavs() {
-    lists.favs = [...state.favs].map(findItem).filter(Boolean).filter((v) => !v.reel && REELS.every((r) => r.id !== v.id));
-    const reelFavs = [...state.favs].map(findItem).filter(Boolean).filter((v) => v.reel || REELS.some((r) => r.id === v.id));
-    const list = lists.favs.filter(playable);
-    $('#favList').innerHTML = (list.map((v) => card(v, 'favs')).join('') +
-      reelFavs.filter(playable).map((v) => card(v, 'reelfav')).join('')) ||
+    const items = [...state.favs].map(findItem).filter(Boolean).filter(playable);
+    lists.favs = items.filter((v) => !isReel(v));
+    lists.reelfav = items.filter(isReel);
+    $('#favList').innerHTML = (lists.favs.map((v) => card(v, 'favs')).join('') + lists.reelfav.map((v) => card(v, 'reelfav')).join('')) ||
       `<div class="empty"><b>🤍</b>Tap the heart on a video to keep it here.</div>`;
-    lists.reelfav = reelFavs;
   }
 
   document.addEventListener('click', (e) => {
-    const c = e.target.closest('.card'); if (!c) return;
+    const c = e.target.closest('button.card'); if (!c) return;
     const id = c.dataset.id, ctx = c.dataset.ctx;
     if (ctx === 'reelfav') { location.hash = '#reels/' + id; return; }
     openPlayer(id, ctx);
   });
-  document.addEventListener('load', (e) => { if (e.target.tagName === 'IMG' && e.target.dataset.vid) onThumbLoad(e); }, true);
 
   // ── router ──────────────────────────────────────────────────
+  let currentView = 'home', currentArg = '';
   function showView(name) {
+    currentView = name;
     $$('.view').forEach((v) => v.classList.toggle('active', v.id === 'view-' + name));
-    $$('.tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === name || (name === 'cat' && a.dataset.tab === 'home')));
+    $$('.tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === name || ((name === 'cat' || name === 'search') && a.dataset.tab === 'home')));
     $('.top').classList.toggle('hidden', name === 'reels' || name === 'parent');
   }
   function route() {
     const h = location.hash.slice(1) || 'home';
-    const [name, arg] = h.split('/');
+    const i = h.indexOf('/');
+    const name = i < 0 ? h : h.slice(0, i);
+    const arg = i < 0 ? '' : decodeURIComponent(h.slice(i + 1));
     if (name !== 'play') closePlayerUI();
     if (name !== 'reels') pauseReel();
     if (name !== 'parent') state.parentOpen = false;
+    if (name !== 'play') currentArg = arg;
     switch (name) {
       case 'cat': showView('cat'); renderCat(arg); break;
+      case 'search': showView('search'); renderSearch(arg); break;
       case 'favs': showView('favs'); renderFavs(); break;
       case 'reels': showView('reels'); openReels(arg); break;
       case 'parent': showView('parent'); renderParent(); break;
-      case 'play': break; // player overlay handles itself
+      case 'play': break;
       default: showView('home'); renderHome();
     }
     if (name !== 'play') window.scrollTo(0, 0);
@@ -201,7 +367,7 @@
     if (state.usage.sec % 10 === 0) save.usage();
     if (state.settings.limitMin > 0 && state.usage.sec >= state.settings.limitMin * 60) lockNow();
   }, 1000);
-  function overLimit() { return state.settings.limitMin > 0 && state.usage.date === today() && state.usage.sec >= state.settings.limitMin * 60; }
+  const overLimit = () => state.settings.limitMin > 0 && state.usage.date === today() && state.usage.sec >= state.settings.limitMin * 60;
   function lockNow() {
     save.usage();
     try { main && main.pauseVideo(); } catch {}
@@ -229,12 +395,22 @@
     const i = q.findIndex((v) => v.id === cur.id);
     return q[(i + step + q.length) % q.length];
   }
+  // Keep the queue growing when watching near the end of an infinite section
+  async function topUpQueue() {
+    if (!cur.ctx || !cur.ctx.startsWith('cat:') || !F.hasKey()) return;
+    const q = queue(), i = q.findIndex((v) => v.id === cur.id);
+    if (q.length - i > 5) return;
+    const cid = cur.ctx.slice(4);
+    register(await F.more('cat:' + cid, F.sourcesFor(cid), 'main', { want: 12, skip: skipSet(), cat: cid }));
+    lists['cat:' + cid] = catVideos(cid);
+    renderUpNext();
+  }
 
   async function openPlayer(id, ctx) {
     if (overLimit()) { lockNow(); return; }
     const v = findItem(id); if (!v || !playable(v)) return;
     cur = { id, ctx: ctx || 'cat:' + v.c };
-    if (!lists[cur.ctx]) lists[cur.ctx] = allVideos().filter((x) => x.c === v.c);
+    if (!lists[cur.ctx]) lists[cur.ctx] = catVideos(v.c);
     const alreadyOpen = !P.player.classList.contains('hidden');
     if (location.hash !== '#play/' + id) history[alreadyOpen ? 'replaceState' : 'pushState'](null, '', '#play/' + id);
     P.player.classList.remove('hidden');
@@ -247,6 +423,7 @@
     renderUpNext();
     P.player.scrollTop = 0;
     pauseReel();
+    topUpQueue();
     await ytReady;
     if (!main) {
       main = new YT.Player('ytMain', {
@@ -264,9 +441,9 @@
     }
   }
   function renderUpNext() {
-    const q = queue().filter((v) => v.id !== cur.id);
-    const i = queue().findIndex((v) => v.id === cur.id);
-    const ordered = [...q.slice(Math.max(0, i)), ...q.slice(0, Math.max(0, i))].slice(0, 12);
+    const q = queue();
+    const i = Math.max(0, q.findIndex((v) => v.id === cur.id));
+    const ordered = [...q.slice(i + 1), ...q.slice(0, i)].slice(0, 16);
     $('#upNext').innerHTML = ordered.map((v) => card(v, cur.ctx)).join('');
   }
   function skipBroken(id) {
@@ -306,8 +483,8 @@
   }
   function togglePlay() {
     if (!main || !mainReady) return;
-    const s = main.getPlayerState();
-    if (s === YT.PlayerState.PLAYING) main.pauseVideo(); else { if (overLimit()) return lockNow(); main.playVideo(); }
+    if (main.getPlayerState() === YT.PlayerState.PLAYING) main.pauseVideo();
+    else { if (overLimit()) return lockNow(); main.playVideo(); }
   }
   $('#shield').addEventListener('click', togglePlay);
   P.poster.addEventListener('click', togglePlay);
@@ -322,6 +499,17 @@
     seeking = false;
   });
   $('#plFav').addEventListener('click', () => { toggleFav(cur.id); $('#plFav').textContent = state.favs.has(cur.id) ? '❤️' : '🤍'; });
+  // Parent-only: block the current video forever
+  $('#plBlock').addEventListener('click', async () => {
+    try { main && mainReady && main.pauseVideo(); } catch {}
+    if (!(await askPin('Parent PIN to block this video'))) return;
+    const id = cur.id;
+    state.hidden.add(id); save.hidden();
+    $$(`[data-id="${CSS.escape(id)}"]`).forEach((el) => el.remove());
+    toast('Blocked. It will never show again.');
+    const n = neighbour(1);
+    if (n && n.id !== id) openPlayer(n.id, cur.ctx); else closePlayer();
+  });
   $('#ctlFull').addEventListener('click', async () => {
     const el = P.player;
     if (document.fullscreenElement || el.classList.contains('fs')) {
@@ -332,7 +520,7 @@
     if (el.requestFullscreen) {
       await el.requestFullscreen().catch(() => el.classList.add('fs'));
       try { await screen.orientation.lock('landscape'); } catch {}
-    } else el.classList.add('fs'); // iOS Safari: CSS fullscreen
+    } else el.classList.add('fs');
   });
   $('#plBack').addEventListener('click', () => history.back());
 
@@ -348,28 +536,50 @@
   function closePlayer() { history.back(); }
 
   function toggleFav(id) {
-    if (state.favs.has(id)) { state.favs.delete(id); toast('Removed from favourites'); }
-    else { state.favs.add(id); toast('Added to favourites ❤️'); }
+    if (state.favs.has(id)) { state.favs.delete(id); delete state.favItems[id]; toast('Removed from favourites'); }
+    else {
+      state.favs.add(id);
+      const it = apiItems.get(id); if (it) state.favItems[id] = it;
+      toast('Added to favourites ❤️');
+    }
     save.favs();
   }
 
-  // ── reels ───────────────────────────────────────────────────
-  let reel = null, reelReady = false, reelList = [], reelIdx = -1, scrollT = null, reelBuilt = '';
+  // ── reels (infinite) ────────────────────────────────────────
+  let reel = null, reelReady = false, reelList = [], reelIdx = -1, scrollT = null, reelBuilt = '', reelLoading = false;
   const feed = $('#reelFeed'), layer = $('#reelLayer');
+  const reelHTML = (v, i) => `<div class="reel" data-i="${i}" data-id="${esc(v.id)}"><div class="bg" style="background-image:url('${thumb(v.id, 'hqdefault')}')"></div><img loading="lazy" data-vid="${esc(v.id)}" src="${thumb(v.id)}" alt=""></div>`;
 
   function buildReels() {
-    reelList = allReels().filter((v) => playable(v) && langOk(v));
-    const sig = reelList.map((v) => v.id).join(',');
+    const seen = new Set();
+    reelList = [...staticReels(), ...F.cached('reels')].filter((v) => {
+      if (seen.has(v.id) || !playable(v) || !langOk(v)) return false; seen.add(v.id); return true;
+    });
+    const sig = state.lang + '|' + reelList.map((v) => v.id).join(',');
     if (sig === reelBuilt) return false;
     reelBuilt = sig;
-    feed.innerHTML = reelList.length
-      ? reelList.map((v, i) => `<div class="reel" data-i="${i}" data-id="${esc(v.id)}"><div class="bg" style="background-image:url('${thumb(v.id, 'hqdefault')}')"></div><img loading="lazy" data-vid="${esc(v.id)}" src="${thumb(v.id)}" alt=""></div>`).join('')
+    feed.innerHTML = reelList.length ? reelList.map(reelHTML).join('')
       : `<div class="empty" style="color:#fff;padding-top:30vh"><b>🎬</b>No reels for this language.</div>`;
     return true;
   }
+  async function moreReels() {
+    if (reelLoading || !F.hasKey() || F.quotaOut()) return;
+    reelLoading = true;
+    try {
+      const got = register(await F.more('reels', F.reelSources(), 'reel', { want: 12, skip: skipSet() }));
+      const have = new Set(reelList.map((v) => v.id));
+      const fresh = got.filter((v) => !have.has(v.id) && playable(v) && langOk(v));
+      if (fresh.length && currentView === 'reels') {
+        const start = reelList.length;
+        reelList.push(...fresh);
+        feed.insertAdjacentHTML('beforeend', fresh.map((v, k) => reelHTML(v, start + k)).join(''));
+        reelBuilt = state.lang + '|' + reelList.map((v) => v.id).join(',');
+      }
+    } finally { reelLoading = false; }
+  }
   async function openReels(startId) {
     const rebuilt = buildReels();
-    if (!reelList.length) return;
+    if (!reelList.length) { moreReels(); return; }
     let i = startId ? reelList.findIndex((v) => v.id === startId) : (rebuilt ? 0 : Math.max(0, reelIdx));
     if (i < 0) i = 0;
     feed.scrollTop = i * feed.clientHeight;
@@ -377,6 +587,7 @@
     activateReel(i);
   }
   async function activateReel(i) {
+    if (i >= reelList.length - 4) moreReels();
     if (i === reelIdx || !reelList[i]) { if (reel && reelReady && i === reelIdx) reel.playVideo(); return; }
     if (overLimit()) { lockNow(); return; }
     reelIdx = i;
@@ -400,12 +611,12 @@
             if (!BAD_ERRORS.has(e.data)) return;
             const bad = reelList[reelIdx]; if (bad) markBroken(bad.id);
             toast('Skipping a video that is not available');
-            reelBuilt = ''; openReels();
+            const n = Math.min(reelIdx + 1, reelList.length - 1);
+            feed.scrollTo({ top: n * feed.clientHeight, behavior: 'smooth' });
           },
         },
       });
     } else if (reelReady) reel.loadVideoById(v.id);
-    // If the browser blocked autoplay, show a big ▶ so the child knows to tap.
     setTimeout(() => {
       if (reelIdx === i && reel && reelReady && reel.getPlayerState() !== YT.PlayerState.PLAYING) $('#reelPaused').classList.remove('hidden');
     }, 1800);
@@ -436,7 +647,8 @@
   }, { passive: true });
   feed.addEventListener('click', () => {
     if (!reel || !reelReady) return;
-    if (reel.getPlayerState() === YT.PlayerState.PLAYING) reel.pauseVideo(); else { if (overLimit()) return lockNow(); reel.playVideo(); }
+    if (reel.getPlayerState() === YT.PlayerState.PLAYING) reel.pauseVideo();
+    else { if (overLimit()) return lockNow(); reel.playVideo(); }
   });
   $('#reelFav').addEventListener('click', (e) => {
     e.stopPropagation(); const v = reelList[reelIdx]; if (!v) return;
@@ -449,10 +661,11 @@
       const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('nanhi-seekh:' + s));
       return [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join('');
     }
-    return 'p:' + s; // non-secure context fallback
+    return 'p:' + s;
   }
   function askPin(title) {
     return new Promise((res) => {
+      if (!store.get('pin', null)) { toast('Set a parent PIN in the Parent tab first'); res(false); return; }
       const m = $('#pinModal'), inp = $('#pinInput'), err = $('#pinErr');
       $('#pinTitle').textContent = title; inp.value = ''; err.textContent = '';
       m.classList.remove('hidden'); setTimeout(() => inp.focus(), 50);
@@ -497,10 +710,55 @@
   let mFilter = '';
   function renderPanel() {
     const used = state.usage.date === today() ? Math.round(state.usage.sec / 60) : 0;
-    const vids = allVideos(), reels = allReels();
     const limits = [0, 15, 30, 45, 60, 90, 120];
+    const keyOn = F.hasKey();
+    const fromConfig = !!(window.KIDSTUBE_CONFIG || {}).youtubeApiKey && !store.get('apikey', '');
+    const custCh = F.customChannels();
     $('#parentPanel').innerHTML = `
       <div class="view-head"><h1>🔒 Parent Zone</h1><span style="flex:1"></span><button class="pill" id="pLock">Lock</button></div>
+
+      <div class="box">
+        <h3>♾️ Unlimited videos & search</h3>
+        <p>Status: <b style="color:${keyOn ? 'var(--ok)' : '#B23A48'}">${keyOn ? (F.quotaOut() ? 'ON — daily limit reached, back tomorrow' : 'ON') : 'OFF — showing the built-in list only'}</b>
+          ${keyOn ? ` · ${F.units().toLocaleString()} / 10,000 units used today` : ''}</p>
+        <p>With a free YouTube API key, every section keeps loading new videos as your child scrolls, Reels never end, and Search works.
+          Only videos from trusted kids’ channels and hand-picked playlists that YouTube marks <b>Made for Kids</b> are shown.</p>
+        <label class="field">YouTube Data API key ${fromConfig ? '(set in config.js)' : ''}
+          <input id="kKey" placeholder="AIza…" value="${esc(store.get('apikey', ''))}" autocomplete="off" spellcheck="false"></label>
+        <div class="row-btns">
+          <button class="pill primary" id="kSave">Save & test</button>
+          ${store.get('apikey', '') ? '<button class="pill" id="kClear">Remove key</button>' : ''}
+          <button class="pill" id="kRefresh">Refresh feeds</button>
+        </div>
+        <p class="err" id="kErr"></p>
+        <details class="howto"><summary>How to get a free key (5 minutes)</summary>
+          <ol>
+            <li>Open <b>console.cloud.google.com</b> and sign in with your Google account.</li>
+            <li>Create a project (any name, e.g. “Nanhi Seekh”).</li>
+            <li>Go to <b>APIs & Services → Library</b>, search <b>YouTube Data API v3</b>, click <b>Enable</b>.</li>
+            <li>Go to <b>APIs & Services → Credentials → Create credentials → API key</b>. Copy it.</li>
+            <li>Click the key → <b>Application restrictions: Websites</b> → add <code>https://nitesh123-nits.github.io/*</code>.
+              <b>API restrictions:</b> YouTube Data API v3. Save.</li>
+            <li>Paste the key above and tap <b>Save & test</b>. It’s free (10,000 units/day ≈ 4,000+ videos a day).</li>
+          </ol>
+        </details>
+        <label class="check" style="margin-top:8px"><input type="checkbox" id="kAny" ${state.settings.searchAny ? 'checked' : ''}>
+          Search: also allow other “Made for Kids” channels (not recommended)</label>
+      </div>
+
+      <div class="box">
+        <h3>📺 Trusted channels</h3>
+        <p>Built in: ${esc(F.builtInChannels().join(', '))}.</p>
+        ${custCh.length ? `<div class="mlist" style="max-height:none">${custCh.map((c) => `<div class="mitem"><div class="mt">${esc(c.name)}<small>${esc(catById[c.c]?.en || c.c)} · ${c.l === 'hi' ? 'Hindi' : c.l === 'auto' ? 'Both' : 'English'}</small></div><button class="pill danger" data-rmch="${esc(c.id)}">Remove</button></div>`).join('')}</div>` : ''}
+        <label class="field">Add a channel you trust (link or @handle)<input id="cUrl" placeholder="https://www.youtube.com/@…"></label>
+        <div class="fields">
+          <label class="field">Section<select id="cCat">${CATEGORIES.map((c) => `<option value="${c.id}">${esc(c.en)}</option>`).join('')}</select></label>
+          <label class="field">Language<select id="cLang"><option value="en">English</option><option value="hi">Hindi</option><option value="auto">Both</option></select></label>
+        </div>
+        <button class="pill primary" id="cAdd" ${keyOn ? '' : 'disabled'}>Add channel</button>
+        ${keyOn ? '' : '<p>Needs the API key above.</p>'}
+        <p class="err" id="cErr"></p>
+      </div>
 
       <div class="box">
         <h3>⏱ Screen time</h3>
@@ -517,7 +775,7 @@
       </div>
 
       <div class="box">
-        <h3>➕ Add a video</h3>
+        <h3>➕ Add a single video</h3>
         <p>Paste a YouTube link (watch, youtu.be or shorts). Only add videos you have watched yourself.</p>
         <label class="field">YouTube link or ID<input id="aUrl" placeholder="https://youtu.be/…"></label>
         <label class="field">Title the child will see<input id="aTitle" maxlength="70" placeholder="e.g. Five Little Monkeys"></label>
@@ -534,19 +792,20 @@
       </div>
 
       <div class="box">
-        <h3>🎛 Manage videos</h3>
-        <p>Untick to hide a video from your child. ${vids.length + reels.length} in the list · ${state.hidden.size} hidden · ${state.broken.size} unavailable.</p>
+        <h3>🎛 Manage built-in videos</h3>
+        <p>Untick to hide. ${state.hidden.size} hidden/blocked · ${state.broken.size} unavailable.
+          Tip: to block any video from the unlimited feeds, tap <b>🚫</b> while it plays.</p>
         <label class="field"><input id="mFilter" placeholder="Filter by title…" value="${esc(mFilter)}"></label>
         <div class="mlist" id="mList"></div>
         <div class="row-btns" style="margin-top:10px">
           <button class="pill" id="pRecheck">Re-check unavailable videos</button>
-          <button class="pill" id="pShowAll">Unhide all</button>
+          <button class="pill" id="pShowAll">Unhide / unblock all</button>
         </div>
       </div>
 
       <div class="box">
         <h3>💾 Backup</h3>
-        <p>Save your added videos, hidden list and settings, or move them to another phone.</p>
+        <p>Save your added videos, channels, hidden list and settings, or move them to another phone. (The API key is not included.)</p>
         <div class="row-btns">
           <button class="pill" id="pExport">Export</button>
           <label class="pill" style="cursor:pointer">Import<input type="file" id="pImport" accept="application/json" hidden></label>
@@ -558,10 +817,11 @@
       <div class="box">
         <h3>🛡 Make it even safer</h3>
         <ul class="tips">
-          <li><b>Android:</b> Settings → Security → <b>App pinning</b>. Open Nanhi Seekh, pin it — the child can’t leave the app.</li>
+          <li><b>Android:</b> Settings → Security → <b>App pinning</b>. Open the app, pin it — the child can’t leave it.</li>
           <li><b>iPhone/iPad:</b> Settings → Accessibility → <b>Guided Access</b>. Triple-click the side button inside the app.</li>
-          <li>Install it from the browser menu (“Add to Home screen”) so it opens without the browser address bar.</li>
-          <li>YouTube may still show short ads on some videos — that is controlled by YouTube, not by this app.</li>
+          <li>Install it (“Add to Home screen”) so it opens without the browser address bar.</li>
+          <li>Automatic filters are strong but not perfect — if you ever see something you don’t like, tap 🚫 to block it.</li>
+          <li>YouTube may still show short ads on some videos — that is controlled by YouTube.</li>
         </ul>
       </div>`;
     renderManageList();
@@ -571,17 +831,16 @@
   function renderManageList() {
     const f = mFilter.trim().toLowerCase();
     const groups = CATEGORIES.map((c) => {
-      const items = [...allVideos(), ...allReels()].filter((v) => v.c === c.id && (!f || v.t.toLowerCase().includes(f)));
+      const items = [...staticVideos(), ...staticReels()].filter((v) => v.c === c.id && (!f || v.t.toLowerCase().includes(f)));
       if (!items.length) return '';
       return `<div class="mgroup">${c.emoji} ${esc(c.en)}</div>` + items.map((v) => {
         const isCustom = state.custom.some((x) => x.id === v.id);
-        const isReel = v.reel || REELS.some((r) => r.id === v.id);
         const off = state.hidden.has(v.id) || state.broken.has(v.id);
         return `<div class="mitem ${off ? 'off' : ''}">
           <img loading="lazy" src="${thumb(v.id)}" alt="">
-          <div class="mt">${esc(v.t)}<small>${isReel ? 'Reel · ' : ''}${v.l === 'hi' ? 'Hindi' : v.l === 'both' ? 'Both' : 'English'}${state.broken.has(v.id) ? ' · unavailable' : ''}${isCustom ? ' · added by you' : ''}</small></div>
+          <div class="mt">${esc(v.t)}<small>${isReel(v) ? 'Reel · ' : ''}${v.l === 'hi' ? 'Hindi' : v.l === 'both' ? 'Both' : 'English'}${state.broken.has(v.id) ? ' · unavailable' : ''}${isCustom ? ' · added by you' : ''}</small></div>
           ${isCustom ? `<button class="pill danger" data-del="${esc(v.id)}">Delete</button>` : ''}
-          <input type="checkbox" class="check" style="width:24px;height:24px;accent-color:var(--accent)" data-toggle="${esc(v.id)}" ${state.hidden.has(v.id) ? '' : 'checked'}>
+          <input type="checkbox" style="width:24px;height:24px;accent-color:var(--accent)" data-toggle="${esc(v.id)}" ${state.hidden.has(v.id) ? '' : 'checked'}>
         </div>`;
       }).join('');
     }).join('');
@@ -590,9 +849,37 @@
 
   function bindPanel() {
     $('#pLock').onclick = () => { state.parentOpen = false; location.hash = '#home'; };
+    // API key
+    $('#kSave').onclick = async () => {
+      const k = $('#kKey').value.trim(), err = $('#kErr');
+      err.style.color = ''; err.textContent = '';
+      if (!/^AIza[0-9A-Za-z_-]{30,}$/.test(k)) { err.textContent = 'That does not look like a Google API key (it starts with “AIza”).'; return; }
+      F.setKey(k); err.textContent = 'Testing…';
+      try {
+        if (await F.testKey()) { err.style.color = 'var(--ok)'; err.textContent = '✅ Key works! Unlimited videos are on.'; F.clearFeeds(); reelBuilt = ''; }
+        else err.textContent = 'The key answered, but no video came back. Try again.';
+      } catch (e) {
+        err.textContent = e.status === 403 ? 'Key refused (403). Check that YouTube Data API v3 is enabled and the website restriction includes this site.' :
+          e.status === 400 ? 'Key is not valid (400). Copy it again.' : 'Could not test the key: ' + e.message;
+      }
+    };
+    $('#kClear') && ($('#kClear').onclick = () => { F.setKey(''); F.clearFeeds(); reelBuilt = ''; renderPanel(); toast('Key removed'); });
+    $('#kRefresh').onclick = () => { F.clearFeeds(); apiItems.clear(); Object.values(state.favItems).forEach((it) => apiItems.set(it.id, it)); reelBuilt = ''; toast('Feeds will reload fresh'); };
+    $('#kAny').onchange = (e) => { state.settings.searchAny = e.target.checked; save.settings(); F.clearFeeds(); };
+    // channels
+    $('#cAdd').onclick = async () => {
+      const err = $('#cErr'); err.style.color = ''; err.textContent = 'Checking…';
+      try {
+        const name = await F.addChannel($('#cUrl').value, $('#cCat').value, $('#cLang').value);
+        reelBuilt = ''; toast('Added ' + name); renderPanel();
+      } catch (e) { err.textContent = e.message || 'Could not add that channel.'; }
+    };
+    $$('[data-rmch]').forEach((b) => (b.onclick = () => { F.removeChannel(b.dataset.rmch); reelBuilt = ''; renderPanel(); }));
+    // screen time
     $('#pLimit').onchange = (e) => { state.settings.limitMin = +e.target.value; save.settings(); toast('Saved'); };
     $('#pAuto').onchange = (e) => { state.settings.autoplay = e.target.checked; save.settings(); };
     $('#pResetUse').onclick = () => { state.usage = { date: today(), sec: 0 }; save.usage(); renderPanel(); };
+    // manage
     $('#mFilter').oninput = (e) => { mFilter = e.target.value; renderManageList(); };
     $('#mList').onchange = (e) => {
       const id = e.target.dataset.toggle; if (!id) return;
@@ -612,23 +899,25 @@
       save.broken(); reelBuilt = ''; renderPanel();
       toast(`${ids.length - state.broken.size} video(s) back`);
     };
+    // add single video
     $('#aAdd').onclick = async () => {
       const err = $('#aErr'); err.textContent = '';
       const id = parseId($('#aUrl').value);
       const t = $('#aTitle').value.trim();
       if (!id) { err.textContent = 'That does not look like a YouTube link.'; return; }
       if (!t) { err.textContent = 'Please type a title.'; return; }
-      if ([...allVideos(), ...allReels()].some((v) => v.id === id)) { err.textContent = 'This video is already in the list.'; return; }
+      if ([...staticVideos(), ...staticReels()].some((v) => v.id === id)) { err.textContent = 'This video is already in the list.'; return; }
       $('#aAdd').disabled = true;
       const ok = await checkThumb(id);
       $('#aAdd').disabled = false;
       if (!ok) { err.textContent = 'Could not find that video. Check the link.'; return; }
       state.custom.push({ id, t, c: $('#aCat').value, l: $('#aLang').value, lv: $('#aLv').value, reel: $('#aReel').checked });
-      state.broken.delete(id); save.broken(); save.custom(); reelBuilt = '';
+      state.broken.delete(id); state.hidden.delete(id); save.broken(); save.hidden(); save.custom(); reelBuilt = '';
       toast('Video added ✅'); renderPanel();
     };
+    // backup
     $('#pExport').onclick = () => {
-      const data = { app: 'nanhi-seekh', v: 1, custom: state.custom, hidden: [...state.hidden], favs: [...state.favs], settings: state.settings };
+      const data = { app: 'nanhi-seekh', v: 2, custom: state.custom, hidden: [...state.hidden], favs: [...state.favs], favItems: state.favItems, settings: state.settings, channels: F.customChannels() };
       const a = document.createElement('a');
       a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
       a.download = `nanhi-seekh-backup-${today()}.json`; a.click();
@@ -645,16 +934,21 @@
         }));
         state.hidden = new Set((d.hidden || []).filter((x) => ID_RE.test(x)));
         state.favs = new Set((d.favs || []).filter((x) => ID_RE.test(x)));
-        state.settings = Object.assign({ limitMin: 0, autoplay: false }, {
-          limitMin: Number(d.settings?.limitMin) || 0, autoplay: !!d.settings?.autoplay,
+        state.favItems = {};
+        Object.values(d.favItems || {}).forEach((it) => {
+          if (it && ID_RE.test(it.id) && typeof it.t === 'string' && catById[it.c]) state.favItems[it.id] = { id: it.id, t: it.t.slice(0, 70), c: it.c, l: it.l === 'hi' ? 'hi' : 'en', lv: 'all', reel: !!it.reel, api: 1 };
         });
-        save.custom(); save.hidden(); save.favs(); save.settings(); reelBuilt = '';
+        state.settings = { limitMin: Number(d.settings?.limitMin) || 0, autoplay: !!d.settings?.autoplay, searchAny: !!d.settings?.searchAny };
+        const chans = (d.channels || []).filter((c) => c && /^UC[A-Za-z0-9_-]{22}$/.test(c.id) && catById[c.c])
+          .map((c) => ({ key: 'c_' + c.id, id: c.id, name: String(c.name || c.id).slice(0, 60), l: ['en', 'hi', 'auto'].includes(c.l) ? c.l : 'en', c: c.c }));
+        store.set('channels', chans);
+        save.custom(); save.hidden(); save.favs(); save.settings(); F.clearFeeds(); reelBuilt = '';
         toast('Backup restored'); renderPanel();
       } catch { toast('That file is not a Nanhi Seekh backup'); }
     };
     $('#pInstall').onclick = doInstall;
     $('#pPin').onclick = async () => {
-      const p = prompt('New 4-digit PIN'); // parent-only area
+      const p = prompt('New 4-digit PIN');
       if (p == null) return;
       if (!/^\d{4}$/.test(p)) { toast('PIN must be 4 digits'); return; }
       store.set('pin', await hash(p)); toast('PIN changed');
@@ -690,7 +984,7 @@
   $('#installClose').onclick = () => { $('#installBar').classList.add('hidden'); store.set('installDismissed', true); };
 
   // ── kid-proofing ────────────────────────────────────────────
-  document.addEventListener('contextmenu', (e) => e.preventDefault());
+  document.addEventListener('contextmenu', (e) => { if (!e.target.closest('input')) e.preventDefault(); });
   document.addEventListener('dragstart', (e) => e.preventDefault());
   document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement) P.player.classList.remove('fs'); });
   document.addEventListener('visibilitychange', () => {
