@@ -303,6 +303,16 @@
     try { reel && reel.pauseVideo(); } catch {}
     $('#lock').classList.remove('hidden');
   }
+  // For buddy.js: pause whatever is playing while it says something kind, then resume.
+  window.NS_MEDIA = {
+    locked: () => !$('#lock').classList.contains('hidden'),
+    pause() {
+      const was = [];
+      try { if (main && mainReady && main.getPlayerState() === YT.PlayerState.PLAYING) { main.pauseVideo(); was.push(main); } } catch {}
+      try { if (reel && reelReady && reel.getPlayerState() === YT.PlayerState.PLAYING) { reel.pauseVideo(); was.push(reel); } } catch {}
+      return () => was.forEach((p) => { try { if (!overLimit() && !document.hidden) p.playVideo(); } catch {} });
+    },
+  };
   $('#lockUnlock').addEventListener('click', async () => {
     if (await askPin('Parent PIN to unlock')) {
       state.usage.sec = Math.max(0, state.settings.limitMin * 60 - 15 * 60); save.usage();

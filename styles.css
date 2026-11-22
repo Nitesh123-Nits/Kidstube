@@ -294,3 +294,66 @@ body.reels-open { overflow: hidden; height: 100%; }
 .howto code { background: #F4ECDD; padding: 1px 5px; border-radius: 6px; -webkit-user-select: all; user-select: all; }
 .box p b { color: var(--ink); }
 button:disabled { opacity: .5; cursor: not-allowed; }
+
+/* ── buddy: name, greeting, loving words ───────────────────── */
+.kid-chip {
+  flex: none; height: 38px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--line);
+  background: var(--paper); color: var(--ink); font: inherit; font-weight: 800; font-size: 15px;
+  max-width: 44vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer;
+  box-shadow: 0 6px 16px -10px rgba(43, 45, 66, .35);
+}
+.buddy {
+  position: fixed; inset: 0; z-index: 200; display: grid; place-items: center; padding: 20px;
+  background: rgba(43, 45, 66, .45); -webkit-backdrop-filter: blur(5px); backdrop-filter: blur(5px);
+  animation: bdFade .2s ease-out; cursor: pointer;
+}
+.buddy.out { animation: bdFade .25s ease-in reverse forwards; }
+@keyframes bdFade { from { opacity: 0; } to { opacity: 1; } }
+.buddy-card {
+  position: relative; overflow: hidden; width: min(360px, 100%); text-align: center; padding: 26px 22px 18px;
+  background: var(--paper); color: var(--ink); border-radius: 30px; box-shadow: 0 30px 70px -20px rgba(43, 45, 66, .55);
+  animation: bdPop .5s cubic-bezier(.2, 1.4, .4, 1) both;
+}
+@keyframes bdPop { from { transform: scale(.6) translateY(30px); opacity: 0; } to { transform: none; opacity: 1; } }
+.buddy-rays {
+  position: absolute; left: 50%; top: 70px; width: 320px; height: 320px; margin: -160px 0 0 -160px; pointer-events: none;
+  background: repeating-conic-gradient(color-mix(in srgb, var(--accent) 20%, transparent) 0 10deg, transparent 10deg 24deg);
+  -webkit-mask: radial-gradient(circle, #000 15%, transparent 62%); mask: radial-gradient(circle, #000 15%, transparent 62%);
+  animation: bdSpin 14s linear infinite;
+}
+@keyframes bdSpin { to { transform: rotate(1turn); } }
+.buddy-card > :not(.buddy-rays) { position: relative; }
+.buddy-icon { font-size: 80px; line-height: 1.1; filter: drop-shadow(0 10px 14px rgba(0, 0, 0, .2)); animation: bdIn .7s .1s cubic-bezier(.2, 1.6, .4, 1) both; }
+.buddy-icon.wave { transform-origin: 70% 80%; animation: bdIn .7s .1s cubic-bezier(.2, 1.6, .4, 1) both, bdWave 1.2s .8s ease-in-out 3; }
+.buddy-icon.heart { animation: bdIn .7s .1s cubic-bezier(.2, 1.6, .4, 1) both, bdBeat 1s .8s ease-in-out infinite; }
+@keyframes bdIn { from { transform: scale(0) rotate(-40deg); } to { transform: none; } }
+@keyframes bdWave { 0%, 100% { transform: rotate(0); } 25% { transform: rotate(18deg); } 75% { transform: rotate(-10deg); } }
+@keyframes bdBeat { 0%, 100% { transform: scale(1); } 15% { transform: scale(1.15); } 30% { transform: scale(1); } 45% { transform: scale(1.1); } }
+.buddy-en { font-size: 25px; font-weight: 800; line-height: 1.2; margin: 10px 0 4px; }
+.buddy-hi { font-size: 20px; font-weight: 700; color: var(--accent); margin: 0 0 12px; line-height: 1.35; }
+.buddy-tap { font-size: 13px; color: var(--muted); margin: 0; }
+
+dialog.namedlg {
+  width: min(380px, calc(100% - 32px)); padding: 26px 22px 18px; text-align: center; color: var(--ink);
+  background: var(--paper); border: 0; border-radius: 30px; box-shadow: 0 30px 70px -20px rgba(43, 45, 66, .55);
+}
+dialog.namedlg[open] { animation: bdPop .45s cubic-bezier(.2, 1.4, .4, 1) both; }
+dialog.namedlg::backdrop { background: rgba(43, 45, 66, .55); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+.namedlg form { display: grid; gap: 9px; }
+.nd-face { font-size: 60px; line-height: 1; animation: bdWobble 2.4s ease-in-out infinite; }
+@keyframes bdWobble { 0%, 100% { transform: rotate(-6deg); } 50% { transform: rotate(6deg) translateY(-4px); } }
+.namedlg h2 { margin: 4px 0 0; font-size: 27px; font-weight: 800; }
+.nd-hi { margin: 0 0 6px; font-size: 19px; font-weight: 700; color: var(--accent); }
+.namedlg input {
+  font: inherit; font-size: 23px; font-weight: 800; text-align: center; padding: 12px; border-radius: 18px;
+  color: var(--ink); background: var(--bg); border: 2px solid var(--line); outline: none;
+}
+.namedlg input:focus { border-color: var(--accent); background: var(--paper); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 22%, transparent); }
+.namedlg input::placeholder { font-size: 16px; font-weight: 600; color: var(--muted); }
+.nd-go {
+  font: inherit; font-size: 20px; font-weight: 800; padding: 13px; border-radius: 18px; border: 0; cursor: pointer;
+  background: var(--accent); color: var(--accent-ink); box-shadow: 0 4px 0 color-mix(in srgb, var(--accent) 70%, #000);
+}
+.nd-go:active { transform: translateY(3px); box-shadow: none; }
+.nd-skip { font: inherit; font-weight: 700; background: none; border: 0; color: var(--muted); padding: 6px; cursor: pointer; }
+@media (prefers-reduced-motion: reduce) { .buddy-rays, .nd-face, .buddy-icon.heart { animation: none; } }
