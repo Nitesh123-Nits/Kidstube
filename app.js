@@ -143,40 +143,76 @@
     state.level = b.dataset.level; store.set('level', state.level); syncSeg(); route();
   });
 
-  // ── Home ────────────────────────────────────────────────────
-  const SHELF_N = 16;
+  // ── Home: one endless vertical feed mixing every category ──────
+  // Takes turns across categories (a rhyme, an ABC video, a story…) and fetches more from
+  // whichever category runs low, so it never ends. Categories live in their own tab.
+  let homeShown = new Set(), homePtr = {}, homeRR = 0, homeLoading = false, homeOrder = [];
+  function homePools() {
+    const pools = {};
+    CATEGORIES.forEach((c) => { lists['cat:' + c.id] = catVideos(c.id); pools[c.id] = ctxList('cat:' + c.id); });
+    return pools;
+  }
+  function takeHome(n) {
+    const pools = homePools(), out = [];
+    for (let guard = 0; out.length < n && guard < CATEGORIES.length * (n + 2); guard++) {
+      const c = homeOrder[homeRR++ % homeOrder.length];
+      const pool = pools[c.id];
+      let p = homePtr[c.id] || 0;
+      while (p < pool.length && homeShown.has(pool[p].id)) p++;
+      if (p < pool.length) { homeShown.add(pool[p].id); out.push(pool[p]); p++; }
+      homePtr[c.id] = p;
+    }
+    return out;
+  }
+  const homeRemaining = () => { const pools = homePools(); return CATEGORIES.filter((c) => pools[c.id].some((v) => !homeShown.has(v.id))); };
+  function appendHome(items) {
+    if (!items.length) return;
+    lists.home = [...(lists.home || []), ...items];
+    $('#homeList .empty')?.remove();
+    $('#homeList').insertAdjacentHTML('beforeend', items.map((v) => card(v, 'home')).join(''));
+  }
   function renderHome() {
-    $('#catGrid').innerHTML = CATEGORIES.map((c) => {
-      const n = catVideos(c.id).filter(visible).length;
-      const label = '∞';
-      return `<a class="cat" href="#cat/${c.id}" style="background:${c.color}"><span class="e">${c.emoji}</span><span>${esc(c.en)}<small>${esc(c.hi)} · ${label}</small></span></a>`;
-    }).join('');
-    $('#shelves').innerHTML = CATEGORIES.map((c) => `<section class="shelf" data-shelf="${c.id}"></section>`).join('');
-    CATEGORIES.forEach((c) => renderShelf(c.id));
-    if (!$('#shelves .card')) $('#shelves').innerHTML = `<div class="empty"><b>🙈</b>No videos for this filter. Try “All”.</div>`;
-    warmHome();
+    // the category mix order is shuffled once per visit, so the feed feels fresh
+    homeOrder = [...CATEGORIES].sort(() => Math.random() - 0.5);
+    homeShown = new Set(); homePtr = {}; homeRR = 0; lists.home = [];
+    $('#homeList').innerHTML = '';
+    appendHome(takeHome(24));
+    if (!lists.home.length) $('#homeList').innerHTML = `<div class="empty"><b>🙈</b>No videos for this filter. Try “All” in Categories.</div>`;
+    const sen = $('#homeSentinel');
+    setSentinel(sen, 'more');
+    attachSentinel(sen, loadMoreHome);
   }
-  function renderShelf(cid) {
-    const el = $(`[data-shelf="${cid}"]`); if (!el) return;
-    const c = catById[cid];
-    lists['cat:' + cid] = catVideos(cid);
-    const list = ctxList('cat:' + cid);
-    if (!list.length) { el.innerHTML = ''; return; }
-    el.innerHTML = `<div class="shelf-head"><h2><i style="background:${c.color}"></i>${esc(c.en)}</h2><a href="#cat/${cid}">See all ›</a></div>
-      <div class="row">${list.slice(0, SHELF_N).map((v) => card(v, 'cat:' + cid)).join('')}
-      <a class="card more-card" href="#cat/${cid}" style="--c:${c.color}"><span>${c.emoji}</span>See all<br>more videos ›</a></div>`;
-  }
-  let warming = false;
-  async function warmHome() {
-    if (warming) return;
-    warming = true;
+  async function loadMoreHome() {
+    if (homeLoading || currentView !== 'home') return;
+    const sen = $('#homeSentinel');
+    homeLoading = true; setSentinel(sen, 'loading');
     try {
-      for (const c of CATEGORIES) {
-        if (F.cached('cat:' + c.id).length >= 8) continue;
-        const got = register(await F.more('cat:' + c.id, F.sourcesFor(c.id), 'main', { want: 12, skip: skipSet(), cat: c.id }));
-        if (got.length && currentView === 'home') renderShelf(c.id);
+      let added = 0;
+      for (let round = 0; added < 12 && round < 4; round++) {
+        const got = takeHome(12 - added);
+        appendHome(got); added += got.length;
+        if (added >= 12) break;
+        // running low: fetch more from the categories with the fewest unseen videos (3 at a time)
+        const pools = homePools();
+        const low = CATEGORIES.filter((c) => !F.exhausted('cat:' + c.id, F.sourcesFor(c.id).length))
+          .sort((a, b) => pools[a.id].filter((v) => !homeShown.has(v.id)).length - pools[b.id].filter((v) => !homeShown.has(v.id)).length)
+          .slice(0, 3);
+        if (!low.length) break;
+        await Promise.all(low.map(async (c) => {
+          try { register(await F.more('cat:' + c.id, F.sourcesFor(c.id), 'main', { want: 12, skip: skipSet(), cat: c.id })); } catch { /* try others */ }
+        }));
+        if (currentView !== 'home') return;
       }
-    } finally { warming = false; }
+      const done = !homeRemaining().length && CATEGORIES.every((c) => F.exhausted('cat:' + c.id, F.sourcesFor(c.id).length));
+      setSentinel(sen, done ? 'end' : 'more');
+      if (!done) { io.unobserve(sen); io.observe(sen); }
+    } catch { setSentinel(sen, 'more'); }
+    finally { homeLoading = false; }
+  }
+
+  // ── Categories tab: the category tiles + language/class filters ──
+  function renderCats() {
+    $('#catGrid').innerHTML = CATEGORIES.map((c) => `<a class="cat" href="#cat/${c.id}" style="background:${c.color}"><span class="e">${c.emoji}</span><span>${esc(c.en)}<small>${esc(c.hi)} · ∞</small></span></a>`).join('');
   }
 
   // ── Category (infinite) ─────────────────────────────────────
@@ -246,7 +282,7 @@
   function showView(name) {
     currentView = name;
     $$('.view').forEach((v) => v.classList.toggle('active', v.id === 'view-' + name));
-    $$('.tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === name || (name === 'cat' && a.dataset.tab === 'home')));
+    $$('.tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === name || (name === 'cat' && a.dataset.tab === 'cats')));
     $('.top').classList.toggle('hidden', name === 'reels' || name === 'parent');
     document.body.classList.toggle('reels-open', name === 'reels');
   }
@@ -261,6 +297,7 @@
     if (name !== 'play') currentArg = arg;
     switch (name) {
       case 'cat': showView('cat'); renderCat(arg); break;
+      case 'cats': showView('cats'); renderCats(); break;
       case 'favs': showView('favs'); renderFavs(); break;
       case 'reels': showView('reels'); openReels(arg); break;
       case 'parent': showView('parent'); renderParent(); break;
@@ -336,9 +373,15 @@
   }
   // Keep the queue growing when watching near the end of an infinite section
   async function topUpQueue() {
-    if (!cur.ctx || !cur.ctx.startsWith('cat:')) return;
+    if (!cur.ctx) return;
     const q = queue(), i = q.findIndex((v) => v.id === cur.id);
     if (q.length - i > 5) return;
+    if (cur.ctx === 'home') { // home mix: pull the next mixed batch into the feed (and so into Up next)
+      const more = takeHome(12);
+      if (more.length) { appendHome(more); renderUpNext(); }
+      return;
+    }
+    if (!cur.ctx.startsWith('cat:')) return;
     const cid = cur.ctx.slice(4);
     register(await F.more('cat:' + cid, F.sourcesFor(cid), 'main', { want: 12, skip: skipSet(), cat: cid }));
     lists['cat:' + cid] = catVideos(cid);

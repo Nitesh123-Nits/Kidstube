@@ -258,7 +258,7 @@ body.reels-open { overflow: hidden; height: 100%; }
 .tabs {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 30;
   height: calc(var(--tabs-h) + var(--safe-b)); padding-bottom: var(--safe-b);
-  display: grid; grid-template-columns: repeat(4, 1fr); background: var(--paper); border-top: 2px solid var(--line);
+  display: grid; grid-template-columns: repeat(5, 1fr); background: var(--paper); border-top: 2px solid var(--line);
 }
 .tabs a { display: flex; flex-direction: column; align-items: center; justify-content: center; font-weight: 700; font-size: 13px; color: var(--muted); }
 .tabs a span { font-size: 24px; line-height: 1.1; }
@@ -357,3 +357,12 @@ dialog.namedlg::backdrop { background: rgba(43, 45, 66, .55); -webkit-backdrop-f
 .nd-go:active { transform: translateY(3px); box-shadow: none; }
 .nd-skip { font: inherit; font-weight: 700; background: none; border: 0; color: var(--muted); padding: 6px; cursor: pointer; }
 @media (prefers-reduced-motion: reduce) { .buddy-rays, .nd-face, .buddy-icon.heart { animation: none; } }
+
+/* Categories tab */
+#view-cats .view-head h1 small { font-size: 16px; color: var(--muted); font-weight: 700; }
+.cats-filters { margin: 4px 0 16px; }
+.cats-filters .filters { display: flex; flex-direction: column; gap: 10px; width: 100%; }
+.cats-filters .seg { width: 100%; justify-content: space-between; }
+.cats-filters .seg button { flex: 1; }
+#view-home { padding-top: 6px; }
+.tabs a { font-size: 12px; } .tabs a span { font-size: 22px; }
