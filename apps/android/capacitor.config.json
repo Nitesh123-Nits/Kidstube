@@ -1,0 +1,14 @@
+{
+  "appId": "io.github.nitesh123nits.nanhiseekh",
+  "appName": "Nanhi Seekh",
+  "webDir": "www",
+  "backgroundColor": "#FFF4E0",
+  "server": {
+    "url": "https://nitesh123-nits.github.io/Kidstube/#home",
+    "errorPath": "offline.html",
+    "androidScheme": "https"
+  },
+  "android": {
+    "allowMixedContent": false
+  }
+}
